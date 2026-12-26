@@ -8010,7 +8010,7 @@ function renderTitle(){
         '<button data-act="about"><i>03</i>关于本作</button>'+
       '</nav>'+
       '<div class="tt-foot">一条命 · 死了就重来</div>'+
-      '<div class="tt-ver">v1.1 · 城市生存</div>'+
+      '<div class="tt-ver">v1.2 · 城市细绘</div>'+
     '</div>';
   screenEl.classList.add('on');
   screenEl.querySelectorAll('.tt-menu button').forEach(b=>{
@@ -10214,8 +10214,274 @@ requestAnimationFrame(loop);
     return pal;
   }
 
+  /* ENVIRONMENT_DETAIL_V1 */
+/* 场景细节由 buildWorld 调用。所有装饰只读地图，不改变碰撞和存档。 */
+function clearEnvironmentDetail(){
+  if(!F.envDetail) return;
+  var group=F.envDetail;
+  F.sc.remove(group);
+  group.traverse(function(o){
+    if(o.geometry) o.geometry.dispose();
+    if(o.material){
+      if(o.material.map) o.material.map.dispose();
+      o.material.dispose();
+    }
+  });
+  F.envDetail=null;
+}
+
+function envNoise(x,y,k){
+  var n=Math.imul(x+101,374761393)^Math.imul(y+73,668265263)^Math.imul(k+19,1274126177);
+  n=Math.imul(n^(n>>>13),1274126177);
+  return ((n^(n>>>16))>>>0)/4294967296;
+}
+
+function environmentAtlas(){
+  var c=document.createElement('canvas'), size=128;
+  c.width=c.height=size*4;
+  var g=c.getContext('2d');
+  for(var tile=0;tile<16;tile++){
+    var seed=0;
+    var rnd=function(){return envNoise(tile,seed++,91);};
+    g.save();
+    g.translate((tile%4)*size,Math.floor(tile/4)*size);
+    g.beginPath(); g.rect(2,2,size-4,size-4); g.clip();
+    if(tile<4){ // 分叉裂缝
+      var crack=function(x,y,a,len,depth){
+        g.beginPath(); g.moveTo(x,y);
+        var points=[];
+        for(var j=0;j<6;j++){
+          a+=(rnd()-.5)*.85;
+          x+=Math.cos(a)*len/6; y+=Math.sin(a)*len/6;
+          g.lineTo(x,y); points.push([x,y,a]);
+        }
+        g.strokeStyle='rgba(34,29,23,.62)'; g.lineWidth=depth?1.4:2.8; g.stroke();
+        if(!depth) [1,3].forEach(function(i){var p=points[i]; crack(p[0],p[1],p[2]+(rnd()>.5?1:-1),len*.42,1);});
+      };
+      crack(20+rnd()*25,28+rnd()*55,-.4+rnd()*.8,70,0);
+    } else if(tile<8){ // 潮痕与路面补丁
+      for(var j=0;j<9;j++){
+        g.beginPath();
+        var x=22+rnd()*84,y=22+rnd()*84,r=8+rnd()*18;
+        for(var v=0;v<9;v++){
+          var a=v*Math.PI*2/9, rr=r*(.65+rnd()*.5);
+          var px=x+Math.cos(a)*rr,py=y+Math.sin(a)*rr*.62;
+          if(!v) g.moveTo(px,py); else g.lineTo(px,py);
+        }
+        g.closePath(); g.fillStyle='rgba(37,34,29,.13)'; g.fill();
+      }
+    } else if(tile<12){ // 落叶
+      for(var j=0;j<24;j++){
+        var x=12+rnd()*104,y=12+rnd()*104;
+        g.save(); g.translate(x,y); g.rotate(rnd()*Math.PI);
+        g.fillStyle=['#75603b','#8b713e','#5c6033','#9a804a'][j%4];
+        g.beginPath(); g.ellipse(0,0,2+rnd()*4,1.5+rnd()*2,0,0,Math.PI*2); g.fill();
+        g.restore();
+      }
+    } else { // 木地板与石材表面细划痕
+      for(var j=0;j<30;j++){
+        var x=10+rnd()*108,y=10+rnd()*108;
+        g.strokeStyle=j%3?'rgba(48,37,25,.27)':'rgba(199,182,145,.24)';
+        g.lineWidth=.6+rnd()*1.3;
+        g.beginPath(); g.moveTo(x,y); g.lineTo(x+3+rnd()*13,y+(rnd()-.5)*3); g.stroke();
+      }
+    }
+    g.restore();
+  }
+  var tex=new THREE.CanvasTexture(c);
+  tex.anisotropy=4;
+  if(THREE.SRGBColorSpace) tex.colorSpace=THREE.SRGBColorSpace;
+  return tex;
+}
+
+function environmentNoticeAtlas(){
+  var c=document.createElement('canvas'), s=256;
+  c.width=s*4; c.height=s*2;
+  var g=c.getContext('2d');
+  var titles=['社区公告','值班记录','营业时间','楼层导览','生活日历','维修记录','安全提示','采购清单'];
+  var colors=['#c7b99a','#b8b9a4','#bcae91','#abb5a5'];
+  for(var i=0;i<8;i++){
+    g.save(); g.translate((i%4)*s,Math.floor(i/4)*s);
+    g.fillStyle=colors[i%4]; g.fillRect(0,0,s,s);
+    for(var n=0;n<1500;n++){
+      var x=envNoise(i,n,60)*s,y=envNoise(i,n,61)*s;
+      g.fillStyle=n%2?'rgba(65,49,27,.09)':'rgba(255,245,212,.12)';
+      g.fillRect(x,y,1+envNoise(i,n,62)*3,2);
+    }
+    g.fillStyle='#514a3d'; g.fillRect(15,17,226,3);
+    g.font='bold 30px sans-serif'; g.textAlign='center';
+    g.fillText(titles[i],128,58);
+    g.fillRect(24,70,208,2);
+    if(i===3 || i===4){
+      for(var row=0;row<5;row++) for(var col=0;col<6;col++){
+        g.strokeStyle='#796d58'; g.strokeRect(25+col*34,86+row*28,33,27);
+        g.font='12px sans-serif'; g.fillText(String(row*6+col+1),41+col*34,104+row*28);
+      }
+    } else {
+      for(var row=0;row<8;row++){
+        g.fillStyle=row%3?'#796d58':'#655a49';
+        g.fillRect(25,87+row*17,80+envNoise(i,row,64)*125,2);
+      }
+    }
+    g.fillStyle='rgba(72,55,32,.20)'; g.fillRect(0,246,256,10);
+    g.restore();
+  }
+  var tex=new THREE.CanvasTexture(c);
+  if(THREE.SRGBColorSpace) tex.colorSpace=THREE.SRGBColorSpace;
+  tex.anisotropy=4;
+  return tex;
+}
+
+function addEnvironmentDetail(){
+  clearEnvironmentDetail();
+  var group=new THREE.Group(), solids=new GB();
+  var dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+  function structure(t){return t===T.WALL||t===T.WIN||t===T.DOOR;}
+  function faceBox(cx,cz,dx,dz,u,y,out,w,h,d,color){
+    // u 沿墙面，out 指向墙外
+    solids.box(cx+dx*out+dz*u,y,cz+dz*out-dx*u,
+      dx?d:w,h,dz?d:w,color);
+  }
+  var pos=[],norm=[],uv=[],ind=[],wp=[],wn=[],wu=[],wi=[],gp=[],gn=[],gc=[];
+  function grassTuft(cx,cz,x,y){
+    for(var blade=0;blade<8;blade++){
+      var a=envNoise(x+blade,y,100)*Math.PI*2;
+      var rad=envNoise(x,y+blade,101)*.20;
+      var bx=cx+Math.cos(a)*rad,bz=cz+Math.sin(a)*rad;
+      var sx=Math.cos(a+Math.PI/2)*.026,sz=Math.sin(a+Math.PI/2)*.026;
+      var h=.12+envNoise(x+blade,y,102)*.25;
+      var tx=bx+Math.cos(a)*h*.42,tz=bz+Math.sin(a)*h*.42;
+      gp.push(bx-sx,.012,bz-sz,bx+sx,.012,bz+sz,tx,h,tz);
+      var col=new THREE.Color([0x666b38,0x737544,0x515b31,0x827644][blade%4]);
+      for(var v=0;v<3;v++){
+        gn.push(Math.cos(a)*.85,.5,Math.sin(a)*.85);
+        gc.push(col.r,col.g,col.b);
+      }
+    }
+  }
+  function notice(cx,cz,dx,dz,tile){
+    var base=wp.length/3, a=tile%4,b=Math.floor(tile/4);
+    var u0=(a+.015)/4,u1=(a+.985)/4,v0=1-(b+.985)/2,v1=1-(b+.015)/2;
+    var points=[[-.265,1.30,u0,v0],[.265,1.30,u1,v0],[.265,1.98,u1,v1],[-.265,1.98,u0,v1]];
+    points.forEach(function(p){
+      wp.push(cx+dx*.565+dz*p[0],p[1],cz+dz*.565-dx*p[0]);
+      wn.push(dx,0,dz); wu.push(p[2],p[3]);
+    });
+    wi.push(base,base+1,base+2,base,base+2,base+3);
+  }
+  function decal(x,z,w,d,tile,turn){
+    var base=pos.length/3, a=tile%4, b=Math.floor(tile/4);
+    var u0=(a+.025)/4,u1=(a+.975)/4;
+    var v0=1-(b+.975)/4,v1=1-(b+.025)/4;
+    var corners=[[x-w/2,z-d/2],[x-w/2,z+d/2],[x+w/2,z+d/2],[x+w/2,z-d/2]];
+    var coords=[[u0,v1],[u0,v0],[u1,v0],[u1,v1]];
+    for(var j=0;j<4;j++){
+      pos.push(corners[j][0],.018,corners[j][1]); norm.push(0,1,0);
+      var t=coords[(j+turn)%4]; uv.push(t[0],t[1]);
+    }
+    ind.push(base,base+1,base+2,base,base+2,base+3);
+  }
+  for(var y=0;y<MAP_H;y++) for(var x=0;x<MAP_W;x++){
+    var t=grid[idx(x,y)],cx=x+.5,cz=y+.5;
+    var r=envNoise(x,y,0);
+    if(structure(t)){
+      for(var k=0;k<4;k++){
+        var dx=dirs[k][0],dz=dirs[k][1],nx=x+dx,ny=y+dz;
+        if(!inb(nx,ny)) continue;
+        var near=grid[idx(nx,ny)];
+        if(near===T.F && t===T.WALL){
+          // 室内墙裙压条、顶角线与少量墙面开关
+          faceBox(cx,cz,dx,dz,0,2.68,.502,.98,.065,.055,0x8b806b);
+          if(envNoise(x,y,k+4)<.35)
+            faceBox(cx,cz,dx,dz,0,1.03,.505,.98,.045,.035,0x64513b);
+          var fixture=envNoise(x,y,k+20);
+          if(fixture<.12){
+            faceBox(cx,cz,dx,dz,.18,1.20,.523,.14,.20,.045,0xb3a68b);
+            faceBox(cx,cz,dx,dz,.18,1.20,.551,.055,.09,.02,0x655d50);
+          } else if(fixture<.29){
+            faceBox(cx,cz,dx,dz,0,1.64,.533,.60,.75,.06,0x51402b);
+            notice(cx,cz,dx,dz,Math.floor(envNoise(x,y,k+70)*8));
+          }
+        } else if(!structure(near)&&near!==T.F){
+          if(t===T.WALL){
+            // 外墙腰线与局部落水管
+            faceBox(cx,cz,dx,dz,0,2.72,.51,.99,.075,.075,0x9a907b);
+            if((dx?y:x)%5===0 && envNoise(x,y,k+30)<.65){
+              faceBox(cx,cz,dx,dz,.27,1.39,.57,.085,2.70,.085,0x66675b);
+              [.55,1.95].forEach(function(h){
+                faceBox(cx,cz,dx,dz,.27,h,.57,.15,.045,.11,0x494b43);
+              });
+              faceBox(cx,cz,dx,dz,.27,.14,.63,.085,.12,.20,0x66675b);
+            }
+          } else if(t===T.WIN){
+            faceBox(cx,cz,dx,dz,0,.86,.57,1.08,.075,.19,0x918575);
+            faceBox(cx,cz,dx,dz,0,2.20,.53,1.04,.08,.12,0xa99b83);
+            if(envNoise(x,y,k+40)<.28){
+              [-.36,.36].forEach(function(u){
+                faceBox(cx,cz,dx,dz,u,1.53,.545,.19,1.09,.07,0x566452);
+                for(var h=1.12;h<2.02;h+=.18)
+                  faceBox(cx,cz,dx,dz,u,h,.59,.16,.034,.025,0x71806a);
+              });
+            }
+          }
+        }
+      }
+    } else if(t===T.R || t===T.P || t===T.F || t===T.G || t===T.DIRT){
+      if(t===T.G && r<.30) grassTuft(cx,cz,x,y);
+      if(t===T.P && r<.13){
+        for(var k=0;k<4;k++){
+          var dx=dirs[k][0],dz=dirs[k][1];
+          if(!inb(x+dx,y+dz)||grid[idx(x+dx,y+dz)]!==T.R) continue;
+          // 路边雨水口及格栅
+          faceBox(cx,cz,dx,dz,0,.025,.28,.55,.035,.25,0x45473e);
+          for(var bar=-2;bar<=2;bar++)
+            faceBox(cx,cz,dx,dz,bar*.095,.048,.28,.025,.025,.23,0x77766a);
+          break;
+        }
+      }
+      var tile=-1;
+      if(t===T.R && r<.22) tile=(r<.12?0:4)+Math.floor(envNoise(x,y,3)*4);
+      if(t===T.P && r<.19) tile=Math.floor(envNoise(x,y,3)*4);
+      if(t===T.F && r<.25) tile=12+Math.floor(envNoise(x,y,3)*4);
+      if((t===T.G||t===T.DIRT) && r<.38) tile=8+Math.floor(envNoise(x,y,3)*4);
+      if(tile>=0) decal(cx,cz,.90,.90,tile,Math.floor(envNoise(x,y,4)*4));
+    }
+  }
+  if(solids.v){
+    group.add(new THREE.Mesh(solids.geo(),new THREE.MeshLambertMaterial({vertexColors:true})));
+  }
+  if(ind.length){
+    var geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+    geo.setAttribute('normal',new THREE.Float32BufferAttribute(norm,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+    geo.setIndex(ind);
+    var mat=new THREE.MeshLambertMaterial({map:environmentAtlas(),transparent:true,depthWrite:false,
+      polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+    group.add(new THREE.Mesh(geo,mat));
+  }
+  if(wi.length){
+    var geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(wp,3));
+    geo.setAttribute('normal',new THREE.Float32BufferAttribute(wn,3));
+    geo.setAttribute('uv',new THREE.Float32BufferAttribute(wu,2));
+    geo.setIndex(wi);
+    group.add(new THREE.Mesh(geo,new THREE.MeshLambertMaterial({map:environmentNoticeAtlas()})));
+  }
+  if(gp.length){
+    var geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(gp,3));
+    geo.setAttribute('normal',new THREE.Float32BufferAttribute(gn,3));
+    geo.setAttribute('color',new THREE.Float32BufferAttribute(gc,3));
+    group.add(new THREE.Mesh(geo,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide})));
+  }
+  F.envDetail=group;
+  F.sc.add(group);
+}
+
   function buildWorld(){
     var sc = F.sc;
+    addEnvironmentDetail();
     /* 清理旧对象 */
     if(F.wall){ sc.remove(F.wall); F.wall.geometry.dispose(); F.wall=null; }
     if(F.gWall){ sc.remove(F.gWall); F.gWall.geometry.dispose(); F.gWall=null; }
