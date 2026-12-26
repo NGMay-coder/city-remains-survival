@@ -10693,48 +10693,6 @@ requestAnimationFrame(loop);
       });
     }
 
-    /* 开局别糊在车里：围绕出生点在附近找一个离车 >2.6m 的空格 */
-    try{
-      var ptx0=(P.x/TILE)|0, pty0=(P.y/TILE)|0;
-      var carList=[]; F.carG.forEach(function(g){ carList.push([g.position.x, g.position.z]); });
-      function clearAt(tx,ty){
-        var wx=(tx+0.5)*MV, wz=(ty+0.5)*MV, i2=idx(tx,ty);
-        if(tx<1||ty<1||tx>=MAP_W-1||ty>=MAP_H-1) return false;
-        if(solidG[i2]||decoAt.has(i2)||conts.has(i2)) return false;
-        for(var ci=0;ci<carList.length;ci++){
-          if(Math.hypot(carList[ci][0]-wx, carList[ci][1]-wz) < 3.2) return false;
-        }
-        return true;
-      }
-      if(!clearAt(ptx0,pty0)){
-        var best=null, bd=1e9;
-        for(var ry=-9; ry<=9; ry++) for(var rx=-9; rx<=9; rx++){
-          var nx2=ptx0+rx, ny2=pty0+ry;
-          if(!clearAt(nx2,ny2)) continue;
-          var dd=rx*rx+ry*ry;
-          if(dd<bd){ bd=dd; best=[nx2,ny2]; }
-        }
-        if(best){ P.x=(best[0]+0.5)*TILE; P.y=(best[1]+0.5)*TILE; }
-      }
-    }catch(e){}
-
-    /* 出生点也别站在路灯/垃圾桶上：附近有街具就挪两格 */
-    try{
-      var ptx=(P.x/TILE)|0, pty=(P.y/TILE)|0, near=false;
-      for(var oy=-1;oy<=1&&!near;oy++) for(var ox=-1;ox<=1;ox++){
-        var ii=idx(ptx+ox, pty+oy);
-        if(decoAt.has(ii) || conts.has(ii)){ near=true; break; }
-      }
-      if(near){
-        for(var d=2; d<=4; d++){
-          var ty2=pty+d;
-          if(ty2<MAP_H-1 && !solidG[idx(ptx,ty2)] && !decoAt.has(idx(ptx,ty2))){
-            P.y=(ty2+0.5)*TILE; break;
-          }
-        }
-      }
-    }catch(e){}
-
     /* ---- ROOF_V1：坡屋顶 / 山墙 / 檐沟（楼体范围推出来，出 PZ 那种斜顶天际线） ---- */
     try{
       if(typeof BUILDINGS!=='undefined' && BUILDINGS && BUILDINGS.length){
