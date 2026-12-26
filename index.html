@@ -553,6 +553,41 @@ body.touch .clothBar .tag{padding:6px 10px;font-size:11px}
 }
 
 </style>
+<style>
+#field-hud .field-actions {flex-wrap:wrap}
+.sp-weather {margin-top:5px;color:#b0a387;font-size:10px}
+#survival-plus-modal {
+  position:fixed;inset:0;z-index:100001;background:rgba(8,10,7,.78);
+  display:flex;align-items:center;justify-content:center;padding:12px;
+  color:#e6dac0;font:14px/1.5 system-ui,"Microsoft YaHei",sans-serif;pointer-events:auto;
+}
+.sp-sheet {
+  width:min(560px,100%);max-height:94vh;overflow:auto;padding:18px;
+  background:#25291f;border:1px solid #786d50;box-shadow:0 18px 60px #0009;
+}
+.sp-sheet header {display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #57533e;padding-bottom:10px}
+.sp-sheet header small {font-size:10px;letter-spacing:.16em;color:#bda36b}
+.sp-sheet h2 {font-size:22px;margin:2px 0;color:#eee1c4}
+.sp-sheet h3 {font-size:18px;color:#e3cea1;margin:12px 0 6px}
+.sp-sheet h4 {font-size:14px;color:#d8c398;margin:12px 0 4px}
+.sp-sheet p {font-size:13px;color:#bfb49a;margin:5px 0 10px}
+.sp-sheet nav {display:flex;gap:6px;margin:10px 0}
+.sp-sheet button {
+  color:#e6d8b9;background:#34372b;border:1px solid #69634b;
+  border-radius:3px;padding:6px 10px;font:inherit;cursor:pointer;
+}
+.sp-sheet button:hover,.sp-sheet button.active,.sp-sheet button:focus-visible {border-color:#c6a96b;background:#484936}
+.sp-sheet button:disabled {opacity:.42;cursor:default}
+.sp-sheet article {border-bottom:1px solid #484938;padding:2px 0}
+.sp-row {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:4px 0;border-bottom:1px solid #424334}
+.sp-summary {color:#d5b879;margin:10px 0}
+@media(max-width:600px),(max-height:500px) {
+  .sp-sheet {padding:10px;max-height:94vh}
+  .sp-sheet h2 {font-size:18px}
+  .sp-sheet button {padding:5px 8px}
+}
+
+</style>
 </head>
 <body>
 <canvas id="cv3d"></canvas>
@@ -7975,7 +8010,7 @@ function renderTitle(){
         '<button data-act="about"><i>03</i>关于本作</button>'+
       '</nav>'+
       '<div class="tt-foot">一条命 · 死了就重来</div>'+
-      '<div class="tt-ver">v1.0 · 城市勘察</div>'+
+      '<div class="tt-ver">v1.1 · 城市生存</div>'+
     '</div>';
   screenEl.classList.add('on');
   screenEl.querySelectorAll('.tt-menu button').forEach(b=>{
@@ -8099,7 +8134,7 @@ function hideScreen(){ screenEl.classList.remove('on'); screenEl.innerHTML=''; }
 
 /* ---------------- 开始 / 重开 ---------------- */
 function startGame(attrs){
-  P.fieldNotes=null;
+  P.fieldNotes=null; P.survivalPlus=null;
   const base = rollAttrs();
   const a = {...base, ...(attrs && typeof attrs==='object' ? attrs : {})};
   for(const it of ATTRS) a[it.k] = clamp(Math.round(+a[it.k]||4), 1, ATTR_MAX);
@@ -8130,6 +8165,7 @@ function startGame(attrs){
   P.atkCd=0; P.swing=0; P.dead=false; P.cause=''; P.hurtT=0; P.walk=0; P.flash=false;
 
   genWorld();
+  if(window.__SurvivalPlus) window.__SurvivalPlus.spawn();
   dc.clearRect(0,0,decalCv.width,decalCv.height);
   addAmbientDecals();
   bakeShadows();
@@ -8197,6 +8233,7 @@ function loadGame(){
     decoAt.clear(); _objToMap(d.decoAt||{},true).forEach((v,k)=>decoAt.set(k,v));
     carFoot.clear(); (d.carFoot||[]).forEach(k=>carFoot.add(k));
     Object.assign(P, d.P);
+    if(window.__SurvivalPlus) window.__SurvivalPlus.invalidate();
     P.meleeSlot=(d.P.meleeSlot>=0 && P.inv[d.P.meleeSlot]) ? P.inv[d.P.meleeSlot] : null;
     P.gunSlot=(d.P.gunSlot>=0 && P.inv[d.P.gunSlot]) ? P.inv[d.P.gunSlot] : null;
     syncEquip(); P.weight=invWeight();
@@ -9490,6 +9527,7 @@ function update(dt){
   if(window.__FieldSurvey) window.__FieldSurvey.tick(dt);
   updateZombies(dt);
   updateSurvival(dt);
+  if(window.__SurvivalPlus) window.__SurvivalPlus.tick(dt);
   S.dt=dt;
   updateCamera(true, dt);
 
@@ -9520,6 +9558,7 @@ function loop(now){
   if(fpsAcc>.5){ S.fps=Math.round(fpsCnt/fpsAcc); fpsAcc=0; fpsCnt=0; }
   if(S.running) updateHUD();
   if(window.__FieldSurvey) window.__FieldSurvey.frame(now);
+  if(window.__SurvivalPlus) window.__SurvivalPlus.frame(now);
   diagT+=dt;
   if(diagT>1){
     diagT=0;
@@ -10994,33 +11033,7 @@ requestAnimationFrame(loop);
   }
 
   function updateCamera(){
-    if(!F.spawnDone){
-      F.spawnDone=1;
-      try{
-        var ptx0=(P.x/TILE)|0, pty0=(P.y/TILE)|0;
-        var carList=[]; F.carG.forEach(function(g){ carList.push([g.position.x, g.position.z]); });
-        function clearAt(tx,ty){
-          if(tx<1||ty<1||tx>=MAP_W-1||ty>=MAP_H-1) return false;
-          var i2=idx(tx,ty);
-          if(solidG[i2]||decoAt.has(i2)||conts.has(i2)) return false;
-          var wx=(tx+0.5)*MV, wz=(ty+0.5)*MV;
-          for(var ci=0;ci<carList.length;ci++){
-            if(Math.hypot(carList[ci][0]-wx, carList[ci][1]-wz) < 3.7) return false;
-          }
-          return true;
-        }
-        if(!clearAt(ptx0,pty0)){
-          var best=null, bd=1e9;
-          for(var ry=-8; ry<=8; ry++) for(var rx=-8; rx<=8; rx++){
-            if(!clearAt(ptx0+rx, pty0+ry)) continue;
-            var dd=rx*rx+ry*ry;
-            if(dd<bd){ bd=dd; best=[ptx0+rx, pty0+ry]; }
-          }
-          if(best){ P.x=(best[0]+0.5)*TILE; P.y=(best[1]+0.5)*TILE; }
-        }
-      }catch(e){}
-    }
-    var bob=Math.sin(P.walk*3.0)*0.022*Math.min(1, Math.hypot(P.svx||0,P.svy||0)/132);
+    var bob=Math.sin(P.walk*3.0)*0.012*Math.min(1, Math.hypot(P.svx||0,P.svy||0)/132);
     var eye=1.70 + bob + (P.sneak? -0.34:0);
     F.cam.position.set(P.x*MV, eye, P.y*MV);
     /* 视角阻尼：相机朝向平滑追 P.ang，转头有重量感，逻辑判定仍用 P.ang */
@@ -11032,8 +11045,9 @@ requestAnimationFrame(loop);
     while(aD<-Math.PI) aD+=Math.PI*2;
     if(Math.abs(aD)>1.2){ F.vAng=yawT; F.vLook=lookS; }
     var sm=(window.FPCFG && typeof FPCFG.smooth==='number')? FPCFG.smooth : 0.38;
-    F.vAng += aD*sm;
-    F.vLook += (lookS-F.vLook)*sm;
+    var blend=1-Math.exp(-(4+38*sm)*Math.max(0.001, Math.min(0.05,S.dt||1/60)));
+    F.vAng += aD*blend;
+    F.vLook += (lookS-F.vLook)*blend;
     var pitch=F.vLook*0.85;
     var dx=Math.cos(F.vAng)*Math.cos(pitch), dy=Math.sin(pitch), dz=Math.sin(F.vAng)*Math.cos(pitch);
     F.cam.lookAt(F.cam.position.x+dx, F.cam.position.y+dy, F.cam.position.z+dz);
@@ -11339,6 +11353,7 @@ requestAnimationFrame(loop);
         updateBoards();
         updateGenerators();
         if(window.__FieldSurvey) window.__FieldSurvey.signs(F);
+        if(window.__SurvivalPlus) window.__SurvivalPlus.world(F);
         F.rn.render(F.sc, F.cam);
         if(location.search.indexOf('dbg3')>=0){ ctx.fillStyle='rgba(255,0,0,.85)'; ctx.fillRect(8,8,90,26); ctx.fillStyle='#fff'; ctx.font='14px sans-serif'; ctx.fillText('3D '+F.W+'x'+F.H, 14, 26); }
         updateHover();
@@ -11662,6 +11677,268 @@ requestAnimationFrame(loop);
     } catch(e) { scene=f.sc; console.warn('场景招牌初始化失败',e); }
   }
   window.__FieldSurvey={tick,frame,signs,isOpen:()=>!!modal};
+})();
+
+</script>
+<script>
+/* __SURVIVAL_PLUS_V1 */
+(() => {
+  'use strict';
+  const stories=[
+    {b:0,title:'松林街的留言',text:'冰箱上的便条写着，停电前大家约好在街角餐馆碰面。'},
+    {b:5,title:'餐馆交班簿',text:'最后一页记着热水和罐头的分配。字迹越往后越潦草。'},
+    {b:3,title:'仓库清点单',text:'清点单上有一批未能送达的生活物资，旁边画着通往城区的路线。'},
+    {b:7,title:'值班室广播稿',text:'广播稿反复提醒居民留在室内。最后一段只有日期，没有正文。'}
+  ];
+  const allowed = id => !!ITEMS[id] && ['food','drink','med','mat'].includes(ITEMS[id].kind);
+  const limit=30;
+  let modal=null, priorPause=false, lastTick=0, lastFrame=0, lastQuality=0;
+  let sound=null, scene=null, growth=null, growthTier=-1, dirty=true, controls=false, weatherLabel=null;
+  let sunScene=null, sunBase=null, sunWarm=null;
+  function state(){
+    if(!P.survivalPlus || typeof P.survivalPlus!=='object') P.survivalPlus={};
+    const s=P.survivalPlus;
+    if(!Array.isArray(s.stories)) s.stories=[];
+    if(!s.home || !Number.isInteger(s.home.b) || !BUILDINGS[s.home.b]) s.home=null;
+    if(s.home && !Array.isArray(s.home.items)) s.home.items=[];
+    if(s.audio===undefined) s.audio=true;
+    return s;
+  }
+  function door(b){
+    const [d,o]=b.door;
+    return {x:b.x+(d==='w'?0:d==='e'?b.w-1:o)+.5,
+      y:b.y+(d==='n'?0:d==='s'?b.h-1:o)+.5};
+  }
+  function inside(b){
+    const x=P.x/TILE,y=P.y/TILE;
+    return x>b.x && x<b.x+b.w && y>b.y && y<b.y+b.h &&
+      getT(Math.floor(x),Math.floor(y))===T.F;
+  }
+  function near(b){
+    const d=door(b);
+    return inside(b) || Math.hypot(P.x/TILE-d.x,P.y/TILE-d.y)<2.1;
+  }
+  function currentBuilding(){
+    return BUILDINGS.findIndex(b=>inside(b));
+  }
+  function homeHere(s){return !!s.home && inside(BUILDINGS[s.home.b]);}
+  function weight(items){return items.reduce((n,v)=>n+(ITEMS[v.id]?.w||0)*v.n,0);}
+  function invalidate(){dirty=true;}
+  function spawn(){
+    invalidate();
+    // 在住宅室内选择无障碍的落脚点，朝向出口。
+    const b=BUILDINGS[2], d=door(b);
+    let best=null, score=Infinity;
+    for(let y=b.y+1;y<b.y+b.h-1;y++) for(let x=b.x+1;x<b.x+b.w-1;x++){
+      const px=(x+.5)*TILE,py=(y+.5)*TILE,k=idx(x,y);
+      if(getT(x,y)!==T.F || solidG[k] || conts.has(k) || beds.has(k) || stoves.has(k) ||
+         decoAt.has(k) || hitTile(px,py,P.r+TILE*.25,false)) continue;
+      const dist=Math.hypot(x+.5-d.x,y+.5-d.y);
+      const v=Math.abs(dist-2.5);
+      if(v<score){score=v;best={px,py};}
+    }
+    if(best){
+      P.x=best.px;P.y=best.py;
+      P.ang=Math.atan2(d.y-P.y/TILE,d.x-P.x/TILE);
+    }
+    P.svx=P.svy=0;S.look=0;
+  }
+  function tick(dt){
+    if(!S.running || P.dead) return;
+    lastTick+=dt;
+    if(lastTick<1) return;
+    const elapsed=lastTick;lastTick=0;
+    const s=state();
+    for(let i=0;i<stories.length;i++){
+      if(!s.stories.includes(i) && near(BUILDINGS[stories[i].b])){
+        s.stories.push(i);msg('发现城市档案 · '+stories[i].title+'（J 查看）','good');
+      }
+    }
+    if(s.home) for(const it of s.home.items){
+      const def=ITEMS[it.id];
+      if(def && def.spoil) it.fresh=Math.max(0,(it.fresh??1)-elapsed/(def.spoil*960));
+    }
+  }
+  function setupControls(){
+    if(controls) return;
+    const box=document.querySelector('#field-hud .field-actions');
+    if(!box) return;
+    controls=true;
+    for(const [label,tab] of [['住所 B','home'],['档案 J','journal']]){
+      const b=document.createElement('button');b.textContent=label;b.onclick=()=>open(tab);box.appendChild(b);
+    }
+    weatherLabel=document.createElement('div');weatherLabel.className='sp-weather';
+    box.parentElement.appendChild(weatherLabel);
+  }
+  function open(tab){
+    if(modal || !S.running || P.dead || S.panel || S.sleeping || S.drive) return;
+    priorPause=S.paused;S.paused=true;S.panel='survival-plus';S.keys={};S.mouseDown=false;P.sneak=false;
+    if(document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
+    modal=document.createElement('div');modal.id='survival-plus-modal';
+    modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');
+    modal.setAttribute('aria-label','住所与城市档案');
+    modal.addEventListener('touchstart',e=>e.stopPropagation());
+    modal.addEventListener('touchmove',e=>e.stopPropagation());
+    document.body.appendChild(modal);render(tab);
+  }
+  function close(){
+    if(!modal) return;
+    modal.remove();modal=null;S.panel=null;S.paused=priorPause;S.keys={};S.mouseDown=false;
+  }
+  function render(tab){
+    if(!modal) return;
+    const s=state(), b=currentBuilding(), h=s.home, here=homeHere(s);
+    let content='';
+    if(tab==='home'){
+      content='<h3>临时住所</h3><p>'+(h?'已设在第 '+(h.b+1)+' 栋建筑。':'尚未设立住所。进入一栋建筑后可以设为住所。')+'</p>';
+      if(b>=0 && (!h || h.b!==b)) content+='<button data-act="set" '+(h && h.items.length?'disabled':'')+'>设为此处住所</button>'+
+        (h && h.items.length?'<p>迁移前请先取走原住所的物资。</p>':'');
+      if(here){
+        content+='<div class="sp-summary">储物 '+weight(h.items).toFixed(1)+' / '+limit+' kg</div>'+
+          '<button data-act="rest" '+(P.fat>=98 || P.hunger<16 || P.thirst<18?'disabled':'')+'>休息 1 小时</button>'+
+          '<p>恢复疲劳，消耗少量饥饿与水分。</p><h4>住所物资</h4>';
+        content+=h.items.length?h.items.map((v,i)=>'<div class="sp-row"><span>'+ITEMS[v.id].name+' × '+v.n+'</span>'+
+          '<button data-act="take" data-i="'+i+'">取 1</button></div>').join(''):'<p>储物箱为空。</p>';
+        content+='<h4>背包可存物资</h4>'+ (P.inv.some(v=>allowed(v.id))?
+          P.inv.map((v,i)=>allowed(v.id)?'<div class="sp-row"><span>'+ITEMS[v.id].name+' × '+v.n+'</span>'+
+            '<button data-act="put" data-i="'+i+'">存 1</button></div>':'').join(''):'<p>没有可存放的物资。</p>');
+      } else if(h) content+='<p>回到住所室内即可存取物资和休息。</p>';
+      const count=h?h.items.filter(v=>v.id==='water').reduce((n,v)=>n+v.n,0):0;
+      const food=h?h.items.filter(v=>ITEMS[v.id].kind==='food').reduce((n,v)=>n+v.n,0):0;
+      content+='<h4>安顿清单</h4><p>'+(h?'✓':'○')+' 设立住所　'+(count>=2?'✓':'○')+
+        ' 储水 '+count+'/2　'+(food>=2?'✓':'○')+' 储粮 '+food+'/2</p>';
+    } else {
+      content='<h3>城市档案 <small>'+s.stories.length+' / '+stories.length+'</small></h3>'+
+        stories.map((v,i)=>s.stories.includes(i)?'<article><h4>'+v.title+'</h4><p>'+v.text+'</p></article>':
+          '<article><h4>未发现的档案</h4><p>线索位于第 '+(v.b+1)+' 栋建筑附近。</p></article>').join('')+
+        '<h4>环境声音</h4><button data-act="audio">'+(s.audio?'关闭':'开启')+'环境音</button>';
+    }
+    modal.innerHTML='<section class="sp-sheet"><header><div><small>SURVIVAL / 城市生存</small><h2>生存手册</h2></div>'+
+      '<button data-act="close">关闭 ×</button></header><nav><button data-act="home" class="'+(tab==='home'?'active':'')+'">住所 B</button>'+
+      '<button data-act="journal" class="'+(tab==='journal'?'active':'')+'">档案 J</button></nav><main>'+content+'</main></section>';
+    modal.onclick=e=>{
+      const el=e.target.closest('button[data-act]');if(!el || el.disabled) return;
+      const act=el.dataset.act,i=+el.dataset.i;
+      if(act==='close'){close();return;}
+      if(act==='home'||act==='journal'){render(act);return;}
+      if(act==='audio'){s.audio=!s.audio;}
+      else if(act==='set' && b>=0 && (!h || !h.items.length)){
+        s.home={b,items:[]};msg('住所已设立','good');
+      } else if(act==='put' && here && h){
+        const v=P.inv[i];
+        if(v && allowed(v.id) && weight(h.items)+(ITEMS[v.id].w||0)<=limit){
+          const item={id:v.id,n:1};if(v.fresh!==undefined) item.fresh=v.fresh;
+          h.items.push(item);v.n--;if(v.n<=0) P.inv.splice(i,1);
+          syncEquip();P.weight=invWeight();
+        } else msg('储物空间不足','warn');
+      } else if(act==='take' && here && h){
+        const v=h.items[i];
+        if(v && P.weight+(ITEMS[v.id].w||0)<=P.maxWeight){
+          invAdd(v.id,1,v.fresh);v.n--;if(v.n<=0) h.items.splice(i,1);
+        } else msg('背包负重已满','warn');
+      } else if(act==='rest' && here && P.fat<98 && P.hunger>=16 && P.thirst>=18){
+        P.hunger=clamp(P.hunger-6,0,100);P.thirst=clamp(P.thirst-8,0,100);P.fat=clamp(P.fat+22,0,100);
+        S.mins+=60;while(S.mins>=1440){S.mins-=1440;S.day++;}
+        tickPower(0);msg('休息了一小时','good');
+      }
+      render(tab);
+    };
+    modal.querySelector('button').focus();
+  }
+  window.addEventListener('keydown',e=>{
+    const k=e.key.toLowerCase();
+    if(modal){
+      if(k==='escape' || k==='b' || k==='j'){
+        e.preventDefault();e.stopImmediatePropagation();close();
+      } else if(k!=='tab' && k!=='enter' && k!==' '){e.stopImmediatePropagation();}
+      return;
+    }
+    if(!S.running || P.dead || S.panel || S.sleeping || S.drive) return;
+    if(k==='b'||k==='j'){
+      e.preventDefault();e.stopImmediatePropagation();if(!e.repeat) open(k==='b'?'home':'journal');
+    }
+  },true);
+  function unlockAudio(){
+    if(!S.running || P.dead || !state().audio) return;
+    try{
+      if(!audioReady() || sound) return;
+      const src=AC.createBufferSource(),filter=AC.createBiquadFilter(),gain=AC.createGain();
+      src.buffer=noiseBuf;src.loop=true;filter.type='lowpass';filter.frequency.value=180;gain.gain.value=0;
+      src.connect(filter);filter.connect(gain);gain.connect(AC.destination);src.start();
+      sound={src,filter,gain};
+    }catch(e){}
+  }
+  window.addEventListener('pointerdown',unlockAudio,true);
+  window.addEventListener('keydown',unlockAudio,true);
+  function frame(now){
+    if(now-lastFrame<250) return;
+    lastFrame=now;setupControls();
+    if(weatherLabel && S.running){
+      const h=S.mins/60, rain=S.wx && S.wx.rain||0;
+      weatherLabel.textContent=rain>.05?'天气 · 降雨':h>=4 && h<8?'天气 · 清晨薄雾':
+        h>=17 && h<20?'天气 · 黄昏':'天气 · 晴间多云';
+    }
+    if(sound){
+      try{
+        const active=S.running && !S.paused && !document.hidden && state().audio;
+        const indoor=active && getT(Math.floor(P.x/TILE),Math.floor(P.y/TILE))===T.F;
+        const rain=active && S.wx ? S.wx.rain||0 : 0;
+        const t=AC.currentTime;
+        sound.filter.frequency.setTargetAtTime(indoor?100:220+rain*260,t,.5);
+        sound.gain.gain.setTargetAtTime(active?(indoor?.005:.012+rain*.008):0,t,.5);
+      }catch(e){}
+    }
+    const f=window.__FP3 && window.__FP3.F;
+    if(!S.running || !S.fp || !f || !f.rn || now-lastQuality<12000) return;
+    lastQuality=now;
+    const ratio=f.rn.getPixelRatio(), max=Math.min(1.5,window.devicePixelRatio||1);
+    const next=S.fps<24?Math.max(.75,ratio-.25):S.fps>52?Math.min(max,ratio+.25):ratio;
+    if(Math.abs(next-ratio)>.05) f.rn.setPixelRatio(next);
+  }
+  function world(f){
+    if(!f || !f.sc || typeof THREE==='undefined') return;
+    const rain=S.wx ? S.wx.rain||0 : 0, hour=S.mins/60;
+    const dawn=Math.max(0,1-Math.abs(hour-6)/2);
+    if(f.sc.fog) f.sc.fog.density=.0075+rain*.008+dawn*.003;
+    if(f.sun){
+      f.sun.intensity*=1-rain*.30;
+      if(sunScene!==f.sc){
+        sunScene=f.sc;sunBase=f.sun.color.clone();sunWarm=new THREE.Color(0xffc996);
+      }
+      const dusk=Math.max(0,1-Math.abs(hour-18)/2), warm=Math.max(dawn,dusk);
+      f.sun.color.copy(sunBase).lerp(sunWarm,warm*.8);
+      const arc=Math.max(0,Math.min(1,(hour-6)/12)), a=arc*Math.PI;
+      f.sun.position.set(f.cam.position.x+18*Math.cos(a),8+18*Math.sin(a),f.cam.position.z+10);
+    }
+    if(f.hemi) f.hemi.intensity*=1-rain*.08;
+    const tier=S.day>=7?2:S.day>=3?1:0;
+    if(scene!==f.sc || growthTier!==tier || dirty){
+      if(scene && growth){scene.remove(growth);growth.geometry.dispose();growth.material.dispose();}
+      scene=f.sc;growth=null;growthTier=tier;dirty=false;
+      if(tier>0){
+        const pos=[],col=[], colors=[new THREE.Color(0x657448),new THREE.Color(0x798253),new THREE.Color(0x536542)];
+        let seed=7381;const random=()=>{seed=(seed*16807)%2147483647;return (seed-1)/2147483646;};
+        for(let y=1;y<MAP_H-1;y++) for(let x=1;x<MAP_W-1;x++){
+          const t=getT(x,y);
+          if((t!==T.G && t!==T.DIRT && t!==T.P) || solidG[idx(x,y)]) continue;
+          if(random()>(t===T.P?.025*tier:.12*tier)) continue;
+          const cx=x+.15+random()*.7,cz=y+.15+random()*.7;
+          for(let n=0;n<5;n++){
+            const px=cx+(random()-.5)*.22,pz=cz+(random()-.5)*.22,h=.10+random()*.12*tier;
+            const c=colors[Math.floor(random()*colors.length)];
+            pos.push(px-.035,0.025,pz,px+.035,0.025,pz,px+(random()-.5)*.18,h,pz+(random()-.5)*.12);
+            for(let q=0;q<3;q++) col.push(c.r,c.g,c.b);
+          }
+        }
+        const geo=new THREE.BufferGeometry();
+        geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+        geo.setAttribute('color',new THREE.Float32BufferAttribute(col,3));geo.computeVertexNormals();
+        growth=new THREE.Mesh(geo,new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));
+        scene.add(growth);
+      }
+    }
+  }
+  window.__SurvivalPlus={spawn,invalidate,tick,frame,world};
 })();
 
 </script>
