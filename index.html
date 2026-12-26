@@ -9487,7 +9487,7 @@ function update(dt){
   flowT-=dt;
   if(flowT<=0){ flowT=.26; computeFlow(); }
   updatePlayer(dt);
-  window.__FieldSurvey.tick(dt);
+  if(window.__FieldSurvey) window.__FieldSurvey.tick(dt);
   updateZombies(dt);
   updateSurvival(dt);
   S.dt=dt;
@@ -9519,7 +9519,7 @@ function loop(now){
   fpsAcc+=dt; fpsCnt++;
   if(fpsAcc>.5){ S.fps=Math.round(fpsCnt/fpsAcc); fpsAcc=0; fpsCnt=0; }
   if(S.running) updateHUD();
-  window.__FieldSurvey.frame(now);
+  if(window.__FieldSurvey) window.__FieldSurvey.frame(now);
   diagT+=dt;
   if(diagT>1){
     diagT=0;
@@ -11338,7 +11338,7 @@ requestAnimationFrame(loop);
         updateDoors();
         updateBoards();
         updateGenerators();
-        window.__FieldSurvey.signs(F);
+        if(window.__FieldSurvey) window.__FieldSurvey.signs(F);
         F.rn.render(F.sc, F.cam);
         if(location.search.indexOf('dbg3')>=0){ ctx.fillStyle='rgba(255,0,0,.85)'; ctx.fillRect(8,8,90,26); ctx.fillStyle='#fff'; ctx.font='14px sans-serif'; ctx.fillText('3D '+F.W+'x'+F.H, 14, 26); }
         updateHover();
