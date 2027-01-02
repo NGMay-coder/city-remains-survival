@@ -2444,7 +2444,7 @@ body.touch #crPreview3d{ cursor:default; }
 (function(root){
   'use strict';
   var POOL_SIZE = 48;
-  var _pool = null, _tex = null, _fireLight = null, _doorList = [], _emitAcc = 0, _driftAcc = 0;
+  var _pool = null, _tex = null, _fireLight = null, _ownsFireLight = false, _doorList = [], _emitAcc = 0, _driftAcc = 0;
 
   function damageTier(hpRatio){
     if(typeof hpRatio !== 'number' || hpRatio >= 0.65) return 0;
@@ -2524,8 +2524,14 @@ body.touch #crPreview3d{ cursor:default; }
       F.sc.add(sp);
       list.push({ sp:sp, active:false, life:0, maxLife:1, vx:0, vy:0, vz:0, s0:0.4, s1:1.6, op:0.6 });
     }
-    _fireLight = new THREE.PointLight(0xff6b22, 0, 8, 2);
-    F.sc.add(_fireLight);
+    if(F && F.flashNear){
+      _fireLight = F.flashNear;
+      _ownsFireLight = false;
+    } else {
+      _fireLight = new THREE.PointLight(0xff6b22, 0, 8, 2);
+      F.sc.add(_fireLight);
+      _ownsFireLight = true;
+    }
     _pool = { sc:F.sc, list:list, cur:0, activeCount:0 };
     return _pool;
   }
@@ -2623,7 +2629,7 @@ body.touch #crPreview3d{ cursor:default; }
           });
         }
       }
-      if(_fireLight && !fireActive) _fireLight.intensity = 0;
+      if(_fireLight && !fireActive && _ownsFireLight) _fireLight.intensity = 0;
 
       // 步进全部粒子
       var active = 0;
@@ -2682,7 +2688,7 @@ body.touch #crPreview3d{ cursor:default; }
   var state = {
     ready: false,
     failed: false,
-    quality: 'high',
+    quality: 'med',
     W: 1280,
     H: 720,
     sceneRT: null,
@@ -2702,9 +2708,7 @@ body.touch #crPreview3d{ cursor:default; }
       var saved = localStorage.getItem(GFX_KEY);
       if(saved === 'high' || saved === 'med' || saved === 'off') return saved;
     }catch(e){}
-    var isTouch = (typeof document !== 'undefined' && document.body && document.body.classList.contains('touch')) ||
-                  (typeof window !== 'undefined' && Math.min(window.innerWidth||1280, window.innerHeight||720) < 560);
-    return isTouch ? 'med' : 'high';
+    return 'med';
   }
 
   var VERT = [
@@ -2843,7 +2847,7 @@ body.touch #crPreview3d{ cursor:default; }
   function allocRTs(THREE, W, H){
     disposeRTs();
     var qScale = (state.quality === 'high') ? 1.0 : 0.85;
-    var bScale = (state.quality === 'high') ? 0.5 : 0.25;
+    var bScale = (state.quality === 'high') ? 0.35 : 0.25;
     var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? Math.min(state.quality === 'high' ? 1.25 : 1.0, window.devicePixelRatio) : 1.0;
     var rw = Math.max(64, Math.round(W * dpr * qScale));
     var rh = Math.max(64, Math.round(H * dpr * qScale));
@@ -3598,8 +3602,8 @@ body.touch #crPreview3d{ cursor:default; }
         }
       }
 
-      /* 3) 室内 2 盏暖黄钨丝顶灯 PointLight */
-      for(var il = 0; il < 2; il++){
+      /* 3) 室内 1 盏暖黄钨丝顶灯 PointLight（精简全局光源编译开销） */
+      for(var il = 0; il < 1; il++){
         var pl = new THREE.PointLight(0xffcb84, 0, 11.5, 1.6);
         pl.castShadow = false;
         F.sc.add(pl);
@@ -3822,13 +3826,15 @@ body.touch #crPreview3d{ cursor:default; }
           st.intLights[0].position.set(st.roomLightAnchors[b0][0], 2.55, st.roomLightAnchors[b0][1]);
           st.intLights[0].intensity = (1.15 + 1.15 * nk) * flick;
         } else st.intLights[0].intensity = 0;
-        if(b1 >= 0 && d1 < 140){
-          st.intLights[1].position.set(st.roomLightAnchors[b1][0], 2.55, st.roomLightAnchors[b1][1]);
-          st.intLights[1].intensity = (0.85 + 0.85 * nk) * flick;
-        } else st.intLights[1].intensity = 0;
+        if(st.intLights[1]){
+          if(b1 >= 0 && d1 < 140){
+            st.intLights[1].position.set(st.roomLightAnchors[b1][0], 2.55, st.roomLightAnchors[b1][1]);
+            st.intLights[1].intensity = (0.85 + 0.85 * nk) * flick;
+          } else st.intLights[1].intensity = 0;
+        }
       } else {
         st.intLights[0].intensity = 0;
-        st.intLights[1].intensity = 0;
+        if(st.intLights[1]) st.intLights[1].intensity = 0;
       }
     }
 
@@ -4792,13 +4798,22 @@ body.touch #crPreview3d{ cursor:default; }
           m.position.set(b.x + b.w * 0.5, 0, b.y + b.h * 0.5);
           grp.add(m);
           stats.buildings++;
-          // RPD 屋顶坠毁直升机火光
+          // RPD 屋顶坠毁直升机火光（用轻量化加法发光球体替代常驻 PointLight，降低全局着色器灯数）
           if(b.rc === 'RPD_Police_Station'){
             try{
-              var chopFire = new THREE.PointLight(0xff6b1a, 3.2, 24, 1.8);
-              chopFire.position.set(b.x + b.w * 0.72, 11.5, b.y + b.h * 0.42);
-              grp.add(chopFire);
-              _fireLights.push({ light: chopFire, base: 3.2, phase: 0.7 });
+              if(THREE.SphereGeometry && THREE.MeshBasicMaterial){
+                var glowMat = new THREE.MeshBasicMaterial({
+                  color: 0xff7b28,
+                  transparent: true,
+                  opacity: 0.72,
+                  blending: THREE.AdditiveBlending,
+                  depthWrite: false
+                });
+                var chopGlow = new THREE.Mesh(new THREE.SphereGeometry(0.95, 8, 6), glowMat);
+                chopGlow.position.set(b.x + b.w * 0.72, 11.4, b.y + b.h * 0.42);
+                grp.add(chopGlow);
+                _fireLights.push({ glow: chopGlow, baseOp: 0.72, phase: 0.7 });
+              }
             }catch(e){}
           }
         }
@@ -4919,8 +4934,13 @@ body.touch #crPreview3d{ cursor:default; }
     _riverT += Math.min(0.1, dt || 1 / 60);
     for(var i = 0; i < _fireLights.length; i++){
       var fl = _fireLights[i];
+      var wave = 0.78 + 0.22 * Math.sin(_riverT * 9.5 + fl.phase) + 0.10 * Math.sin(_riverT * 21.0 + fl.phase);
       if(fl.light){
-        fl.light.intensity = fl.base * (0.78 + 0.22 * Math.sin(_riverT * 9.5 + fl.phase) + 0.10 * Math.sin(_riverT * 21.0 + fl.phase));
+        fl.light.intensity = fl.base * wave;
+      } else if(fl.glow && fl.glow.material){
+        fl.glow.material.opacity = Math.min(0.95, Math.max(0.25, fl.baseOp * wave));
+        var gs = 0.90 + 0.16 * wave;
+        if(fl.glow.scale && fl.glow.scale.set) fl.glow.scale.set(gs, gs, gs);
       }
     }
     if(_riverMesh && _riverMesh.material){
@@ -11188,6 +11208,483 @@ body.touch #crPreview3d{ cursor:default; }
 })(typeof window !== 'undefined' ? window : globalThis);
 
 </script>
+<style>
+/* PERF_HUD_V102 —— 去掉游戏实时叠层 backdrop-filter，降低浏览器合成开销 */
+#fpLockHint,#v7TargetHud,#v8StealthHud,#v10ActBar,#v10SitTag {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(12, 14, 18, 0.84) !important;
+}
+</style>
+<script>
+/* PERF_AUDIO_V102 —— PC 帧率优化调度（画质预设/动态降级/近距高亮/车辆裁剪）与拟真物理音效引擎（无电子滑音脚步/双共振峰丧尸吼/4s无缝粉红棕红噪声） */
+(function(root){
+  'use strict';
+
+  var PRESETS = {
+    high: { maxDpr: 1.4, shadows: true, shadowEvery: 2, maxZombies: 28, zombieDist: 26, zombieShadows: 8, carCullDist: 42 },
+    med:  { maxDpr: 1.15, shadows: true, shadowEvery: 4, maxZombies: 20, zombieDist: 22, zombieShadows: 6, carCullDist: 36 },
+    off:  { maxDpr: 1.0, shadows: false, shadowEvery: 99, maxZombies: 14, zombieDist: 18, zombieShadows: 0, carCullDist: 30 }
+  };
+
+  var _ctxState = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+  var _footSide = 0;
+  var _lastZStepMs = 0;
+  var _lastGroanMs = 0;
+  var _lastAutoPerfMs = 0;
+  var _lastCarCullMs = 0;
+  var _lastHoverMs = 0;
+  var _lastHover = null;
+
+  function nowMs(){
+    return (typeof performance !== 'undefined' && performance && performance.now) ? performance.now() : Date.now();
+  }
+
+  function makeSeamlessNoise(AC, seconds, mode){
+    var sr = Math.max(8000, AC.sampleRate || 44100);
+    var len = Math.round(sr * seconds);
+    var buf = AC.createBuffer(1, len, sr);
+    var d = buf.getChannelData(0);
+    var fade = Math.min(Math.round(sr * 0.25), len >> 2);
+
+    if(mode === 'pink'){
+      // Paul Kellet 7-pole pink noise approximation
+      var b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for(var i = 0; i < len; i++){
+        var w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.0168980;
+        var out = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+        b6 = w * 0.115926;
+        d[i] = out;
+      }
+    } else if(mode === 'brown'){
+      var last = 0;
+      for(var j = 0; j < len; j++){
+        var wb = Math.random() * 2 - 1;
+        last = (last + 0.025 * wb) / 1.025;
+        d[j] = last;
+      }
+    } else {
+      for(var k = 0; k < len; k++){
+        d[k] = Math.random() * 2 - 1;
+      }
+    }
+
+    // Cosine head/tail crossfade for seamless looping on 4s noise beds
+    if(fade > 1 && mode !== 'white'){
+      for(var fi = 0; fi < fade; fi++){
+        var p = fi / fade;
+        var cA = Math.cos(p * Math.PI * 0.5);
+        var cB = Math.sin(p * Math.PI * 0.5);
+        var head = d[fi];
+        var tail = d[len - fade + fi];
+        var mix = tail * cA + head * cB;
+        d[fi] = mix;
+        d[len - fade + fi] = head * cA + tail * cB;
+      }
+      // Make exact wrap endpoints identical
+      d[len - 1] = d[0];
+    }
+
+    // Peak normalize to 0.92
+    var peak = 0;
+    for(var n = 0; n < len; n++){
+      var av = Math.abs(d[n]);
+      if(av > peak) peak = av;
+    }
+    var scale = peak > 1e-6 ? (0.92 / peak) : 1;
+    for(var m = 0; m < len; m++) d[m] *= scale;
+    return buf;
+  }
+
+  function getCtxEntry(AC){
+    if(!AC) return null;
+    var entry = _ctxState ? _ctxState.get(AC) : AC.__v102Entry;
+    if(!entry){
+      entry = { bufs: null, master: null };
+      if(_ctxState) _ctxState.set(AC, entry);
+      else AC.__v102Entry = entry;
+    }
+    return entry;
+  }
+
+  function ensureBuffers(AC){
+    var entry = getCtxEntry(AC);
+    if(!entry) return null;
+    if(!entry.bufs){
+      entry.bufs = {
+        pink: makeSeamlessNoise(AC, 4.0, 'pink'),
+        brown: makeSeamlessNoise(AC, 4.0, 'brown'),
+        white: makeSeamlessNoise(AC, 2.0, 'white')
+      };
+    }
+    return entry.bufs;
+  }
+
+  function getRainBuffer(AC){
+    var b = ensureBuffers(AC);
+    return b ? b.pink : null;
+  }
+
+  function getWindBuffer(AC){
+    var b = ensureBuffers(AC);
+    return b ? b.brown : null;
+  }
+
+  function getMaster(AC){
+    var entry = getCtxEntry(AC);
+    if(!entry) return AC && AC.destination;
+    if(entry.master) return entry.master;
+    try{
+      if(typeof AC.createDynamicsCompressor === 'function' && typeof AC.createGain === 'function'){
+        var comp = AC.createDynamicsCompressor();
+        if(comp.threshold && comp.threshold.value !== undefined) comp.threshold.value = -8;
+        if(comp.knee && comp.knee.value !== undefined) comp.knee.value = 12;
+        if(comp.ratio && comp.ratio.value !== undefined) comp.ratio.value = 4;
+        if(comp.attack && comp.attack.value !== undefined) comp.attack.value = 0.005;
+        if(comp.release && comp.release.value !== undefined) comp.release.value = 0.14;
+        var g = AC.createGain();
+        g.gain.value = 0.92;
+        comp.connect(g);
+        g.connect(AC.destination);
+        entry.master = comp;
+        return entry.master;
+      }
+    }catch(e){}
+    entry.master = AC.destination;
+    return entry.master;
+  }
+
+  function rampGain(param, peak, t, dur, atk){
+    var a = Math.min(atk || 0.004, dur * 0.35);
+    var v = Math.max(0.001, peak);
+    if(param.setValueAtTime) param.setValueAtTime(0.0005, t);
+    if(param.linearRampToValueAtTime) param.linearRampToValueAtTime(v, t + a);
+    if(param.exponentialRampToValueAtTime) param.exponentialRampToValueAtTime(0.0008, t + Math.max(a + 0.005, dur));
+  }
+
+  function noiseBurst(AC, dur, freq, vol, ftype, delay, kind, qVal){
+    if(!AC) return false;
+    var bufs = ensureBuffers(AC);
+    if(!bufs) return false;
+    var buf = kind === 'brown' ? bufs.brown : (kind === 'white' ? bufs.white : bufs.pink);
+    var d = Math.max(0.015, dur || 0.1);
+    var t = (AC.currentTime || 0) + Math.max(0, delay || 0);
+    var s = AC.createBufferSource();
+    s.buffer = buf;
+    var f = AC.createBiquadFilter();
+    f.type = ftype || 'lowpass';
+    f.frequency.value = Math.max(40, freq || 1200);
+    if(qVal !== undefined && f.Q && f.Q.value !== undefined) f.Q.value = qVal;
+    var g = AC.createGain();
+    rampGain(g.gain, vol === undefined ? 0.12 : vol, t, d, 0.004);
+    s.connect(f);
+    f.connect(g);
+    g.connect(getMaster(AC));
+    var maxOff = Math.max(0, (buf.duration || 2.0) - d - 0.08);
+    var off = maxOff > 0 ? Math.random() * maxOff : 0;
+    try{
+      if(s.start.length >= 2) s.start(t, off);
+      else s.start(t);
+    }catch(e){
+      try{ s.start(t); }catch(e2){}
+    }
+    if(s.stop) s.stop(t + d + 0.04);
+    return true;
+  }
+
+  function playStep(AC, type, opts){
+    if(!AC) return false;
+    opts = opts || {};
+    _footSide ^= 1;
+    var sideBias = _footSide ? 1.06 : 0.94;
+    var pitchJ = sideBias * (0.95 + Math.random() * 0.10);
+    var mk = opts.sneaking ? 0.42 : (opts.sprinting ? 1.30 : 1.0);
+    var fc = opts.sneaking ? 0.78 : 1.0;
+
+    if(type === 'stepW'){
+      noiseBurst(AC, 0.048, 135 * pitchJ * fc, 0.075 * mk, 'bandpass', 0, 'brown', 2.0);
+      noiseBurst(AC, 0.036, 880 * pitchJ * fc, 0.034 * mk, 'bandpass', 0.030 + Math.random() * 0.012, 'pink', 1.3);
+      if(Math.random() < 0.14){
+        noiseBurst(AC, 0.085, 500 * pitchJ, 0.014 * mk, 'bandpass', 0.04, 'pink', 9.0);
+      }
+      return true;
+    }
+    if(type === 'stepP'){
+      noiseBurst(AC, 0.032, 230 * pitchJ * fc, 0.062 * mk, 'lowpass', 0, 'brown', 0.8);
+      noiseBurst(AC, 0.024, 1700 * pitchJ * fc, 0.036 * mk, 'bandpass', 0.004, 'pink', 1.7);
+      noiseBurst(AC, 0.030, 2350 * pitchJ * fc, 0.020 * mk, 'bandpass', 0.034, 'pink', 1.4);
+      return true;
+    }
+    if(type === 'stepA'){
+      noiseBurst(AC, 0.040, 180 * pitchJ * fc, 0.068 * mk, 'lowpass', 0, 'brown', 0.9);
+      noiseBurst(AC, 0.046, 1180 * pitchJ * fc, 0.036 * mk, 'bandpass', 0.032, 'pink', 1.2);
+      return true;
+    }
+    if(type === 'stepG'){
+      noiseBurst(AC, 0.068, 460 * pitchJ * fc, 0.052 * mk, 'lowpass', 0, 'pink', 0.7);
+      noiseBurst(AC, 0.052, 1320 * pitchJ * fc, 0.026 * mk, 'bandpass', 0.036, 'pink', 1.0);
+      return true;
+    }
+    return false;
+  }
+
+  function playZStep(AC, opts){
+    if(!AC) return false;
+    opts = opts || {};
+    var now = opts.now !== undefined ? opts.now : nowMs();
+    if(now - _lastZStepMs < 550) return true;
+    _lastZStepMs = now;
+    var pj = 0.92 + Math.random() * 0.16;
+    noiseBurst(AC, 0.11, 240 * pj, 0.034, 'lowpass', 0, 'brown', 0.8);
+    noiseBurst(AC, 0.13, 560 * pj, 0.018, 'bandpass', 0.025, 'pink', 1.1);
+    return true;
+  }
+
+  function playFormantVocal(AC, fStart, fEnd, dur, vol, f1Hz, f2Hz){
+    var t = AC.currentTime || 0;
+    var dest = getMaster(AC);
+    var osc = AC.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(fStart, t);
+    if(osc.frequency.exponentialRampToValueAtTime){
+      osc.frequency.exponentialRampToValueAtTime(Math.max(28, fEnd), t + dur);
+    }
+
+    var f1 = AC.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.frequency.value = f1Hz;
+    if(f1.Q && f1.Q.value !== undefined) f1.Q.value = 4.5;
+
+    var f2 = AC.createBiquadFilter();
+    f2.type = 'bandpass';
+    f2.frequency.value = f2Hz;
+    if(f2.Q && f2.Q.value !== undefined) f2.Q.value = 5.0;
+
+    var g1 = AC.createGain();
+    var g2 = AC.createGain();
+    var atk = Math.min(0.095, dur * 0.25);
+    rampGain(g1.gain, vol, t, dur, atk);
+    rampGain(g2.gain, vol * 0.65, t, dur, atk);
+
+    osc.connect(f1); f1.connect(g1); g1.connect(dest);
+    osc.connect(f2); f2.connect(g2); g2.connect(dest);
+    osc.start(t);
+    if(osc.stop) osc.stop(t + dur + 0.04);
+  }
+
+  function playGroan(AC, opts){
+    if(!AC) return false;
+    opts = opts || {};
+    var now = opts.now !== undefined ? opts.now : nowMs();
+    if(now - _lastGroanMs < 1200) return true;
+    _lastGroanMs = now;
+    var f0 = 66 + Math.random() * 28;
+    var f1 = 50 + Math.random() * 18;
+    var form1 = 360 + Math.random() * 100;
+    var form2 = 940 + Math.random() * 260;
+    playFormantVocal(AC, f0, f1, 0.58, 0.048, form1, form2);
+    noiseBurst(AC, 0.46, 620 + Math.random() * 140, 0.022, 'bandpass', 0.04, 'pink', 1.8);
+    return true;
+  }
+
+  function playDie(AC){
+    if(!AC) return false;
+    playFormantVocal(AC, 82, 42, 0.45, 0.056, 380, 960);
+    noiseBurst(AC, 0.34, 520, 0.028, 'bandpass', 0.03, 'pink', 1.6);
+    noiseBurst(AC, 0.14, 280, 0.085, 'lowpass', 0.18, 'brown', 0.9);
+    return true;
+  }
+
+  function playPick(AC){
+    if(!AC) return false;
+    noiseBurst(AC, 0.055, 1650 + Math.random() * 260, 0.045, 'bandpass', 0, 'pink', 1.5);
+    noiseBurst(AC, 0.028, 320, 0.035, 'lowpass', 0.018, 'brown', 1.0);
+    return true;
+  }
+
+  function playEat(AC){
+    if(!AC) return false;
+    noiseBurst(AC, 0.055, 920 + Math.random() * 140, 0.042, 'bandpass', 0, 'pink', 1.3);
+    noiseBurst(AC, 0.065, 600, 0.036, 'lowpass', 0.11, 'pink', 0.9);
+    return true;
+  }
+
+  function playSfx(AC, type, opts){
+    if(!AC || !type) return false;
+    if(type === 'stepW' || type === 'stepP' || type === 'stepA' || type === 'stepG'){
+      return playStep(AC, type, opts);
+    }
+    if(type === 'zstep') return playZStep(AC, opts);
+    if(type === 'groan') return playGroan(AC, opts);
+    if(type === 'die') return playDie(AC);
+    if(type === 'pick') return playPick(AC);
+    if(type === 'eat') return playEat(AC);
+    return false;
+  }
+
+  function getPreset(q){
+    return PRESETS[q] || PRESETS.med;
+  }
+
+  function applyQualityPreset(THREE, F, q, isManual){
+    var key = PRESETS[q] ? q : 'med';
+    var p = PRESETS[key];
+    if(!F) return p;
+    F._perfQ = key;
+    F._perfPreset = p;
+    if(isManual !== undefined) F._manualQuality = !!isManual;
+    try{
+      if(F.rn && F.rn.setPixelRatio){
+        var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) ? window.devicePixelRatio : 1;
+        var next = Math.min(p.maxDpr, dpr);
+        var cur = F.rn.getPixelRatio ? F.rn.getPixelRatio() : -1;
+        if(Math.abs(next - cur) > 0.02) F.rn.setPixelRatio(next);
+      }
+      if(F.rn && F.rn.shadowMap){
+        var prevEn = !!F.rn.shadowMap.enabled;
+        F.rn.shadowMap.enabled = !!p.shadows;
+        if(p.shadows && !prevEn) F.rn.shadowMap.needsUpdate = true;
+      }
+      if(F.sun) F.sun.castShadow = !!p.shadows;
+    }catch(e){}
+    return p;
+  }
+
+  function tickAutoPerf(THREE, F, S, now){
+    if(!F || !S || !S.running || S.paused || S.panel) return false;
+    if(F._manualQuality) return false;
+    var ts = now !== undefined ? now : nowMs();
+    if(ts - _lastAutoPerfMs < 3500) return false;
+    _lastAutoPerfMs = ts;
+    var fps = S.fps || 0;
+    if(fps <= 0 || fps >= 28) return false;
+
+    var pfx = root.__PostFX;
+    var curQ = F._perfQ || (pfx && pfx.getQuality ? pfx.getQuality() : 'med');
+    if(curQ === 'high'){
+      if(pfx && pfx.setQuality) pfx.setQuality('med');
+      applyQualityPreset(THREE, F, 'med', false);
+      return true;
+    }
+    try{
+      var curDpr = (F.rn && F.rn.getPixelRatio) ? F.rn.getPixelRatio() : 1.0;
+      if(curDpr > 0.85 && F.rn && F.rn.setPixelRatio){
+        var targetDpr = Math.max(0.80, +(curDpr - 0.15).toFixed(2));
+        F.rn.setPixelRatio(targetDpr);
+        return true;
+      }
+    }catch(e){}
+    if(fps < 20 && F.rn && F.rn.shadowMap && F.rn.shadowMap.enabled){
+      if(pfx && pfx.setQuality) pfx.setQuality('off');
+      applyQualityPreset(THREE, F, 'off', false);
+      return true;
+    }
+    return false;
+  }
+
+  function cullParkedCars(F, P, maxDist, now){
+    if(!F || !F.carG || !P) return 0;
+    var ts = now !== undefined ? now : nowMs();
+    if(ts - _lastCarCullMs < 140) return 0;
+    _lastCarCullMs = ts;
+    var d = maxDist || 36;
+    var maxD2 = d * d;
+    var px = P.x / 36;
+    var pz = P.y / 36;
+    var vis = 0;
+    F.carG.forEach(function(grp){
+      if(!grp || !grp.position) return;
+      var dx = grp.position.x - px;
+      var dz = grp.position.z - pz;
+      var show = (dx * dx + dz * dz) <= maxD2;
+      grp.visible = show;
+      if(show) vis++;
+    });
+    return vis;
+  }
+
+  function fastHoverTile(F, P, S, deps, now){
+    deps = deps || {};
+    var ts = now !== undefined ? now : nowMs();
+    if(now !== undefined || ts - _lastHoverMs >= 100){
+      _lastHoverMs = ts;
+      var grid = deps.grid, T = deps.T, MAP_W = deps.MAP_W || 144, MAP_H = deps.MAP_H || 112;
+      var conts = deps.conts, beds = deps.beds, stoves = deps.stoves;
+      var found = null;
+      if(P && grid && T){
+        var ang = (F && F.vAng !== undefined) ? F.vAng : (P.ang || 0);
+        var ca = Math.cos(ang), sa = Math.sin(ang);
+        var px = P.x / 36, pz = P.y / 36;
+        for(var step = 0.55; step <= 2.85; step += 0.30){
+          var tx = Math.floor(px + ca * step);
+          var ty = Math.floor(pz + sa * step);
+          if(tx < 0 || ty < 0 || tx >= MAP_W || ty >= MAP_H) break;
+          var i = ty * MAP_W + tx;
+          if(conts && conts.has && conts.has(i)){
+            var c = conts.get(i);
+            found = { type: (c && c.type) || 'crate', tx: tx, ty: ty, i: i };
+            break;
+          }
+          if(beds && beds.has && beds.has(i)){
+            found = { type: 'bed', tx: tx, ty: ty, i: i };
+            break;
+          }
+          if(stoves && stoves.has && stoves.has(i)){
+            found = { type: 'stove', tx: tx, ty: ty, i: i };
+            break;
+          }
+          var t = grid[i];
+          if(t === T.WALL || t === T.WIN) break;
+        }
+      }
+      _lastHover = found;
+    }
+    return _lastHover;
+  }
+
+  function resetCooldowns(){
+    _lastZStepMs = 0;
+    _lastGroanMs = 0;
+    _lastAutoPerfMs = 0;
+    _lastCarCullMs = 0;
+    _lastHoverMs = 0;
+    _lastHover = null;
+    _footSide = 0;
+  }
+
+  var api = {
+    PRESETS: PRESETS,
+    ensureBuffers: ensureBuffers,
+    getRainBuffer: getRainBuffer,
+    getWindBuffer: getWindBuffer,
+    getMaster: getMaster,
+    noiseBurst: noiseBurst,
+    playStep: playStep,
+    playZStep: playZStep,
+    playGroan: playGroan,
+    playDie: playDie,
+    playPick: playPick,
+    playEat: playEat,
+    playSfx: playSfx,
+    getPreset: getPreset,
+    applyQualityPreset: applyQualityPreset,
+    tickAutoPerf: tickAutoPerf,
+    cullParkedCars: cullParkedCars,
+    fastHoverTile: fastHoverTile,
+    resetCooldowns: resetCooldowns
+  };
+
+  if(typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.__PERF_AUDIO_V102 = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
 </head>
 <body>
 <canvas id="cv3d"></canvas>
@@ -15999,9 +16496,11 @@ let RAIN_NODE = null;
 function ensureRain(){
   if(!audioReady()) return null;
   if(RAIN_NODE) return RAIN_NODE;
-  const src = AC.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
-  const bp = AC.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=1500; bp.Q.value=0.55;
-  const hp = AC.createBiquadFilter(); hp.type='highpass'; hp.frequency.value=420;
+  const src = AC.createBufferSource();
+  src.buffer = (window.__PERF_AUDIO_V102 && window.__PERF_AUDIO_V102.getRainBuffer(AC)) || noiseBuf;
+  src.loop = true;
+  const bp = AC.createBiquadFilter(); bp.type='bandpass'; bp.frequency.value=1050; bp.Q.value=0.45;
+  const hp = AC.createBiquadFilter(); hp.type='lowpass'; hp.frequency.value=3200;
   const g = AC.createGain(); g.gain.value = 0;
   src.connect(bp); bp.connect(hp); hp.connect(g); g.connect(AC.destination);
   src.start();
@@ -18687,6 +19186,10 @@ function buildHUD(){
     '<div class="wmeta" id="wmeta"></div><div class="dura"><i id="wdur"></i></div></div>';
 }
 function updateHUD(){
+  const _hn=performance.now();
+  const _hsig=(S.panel||'')+'|'+S.kills+'|'+(P.cur||'')+'|'+(P.dead?1:0);
+  if(_hsig===updateHUD._sig && _hn-(updateHUD._t||0)<95) return;
+  updateHUD._sig=_hsig; updateHUD._t=_hn;
   const clk=document.getElementById('clk');
   if(!clk) return;
   const h=Math.floor(S.mins/60), m=Math.floor(S.mins%60);
@@ -18721,22 +19224,15 @@ function updateHUD(){
   if((S.antibioT||0)>0) md.push(['服药中', clamp(S.antibioT/120*100,0,100), '#6aa07a', false]);
   const mEl=document.getElementById('moodles');
   if(mEl){
-    if(window.__PZUI){
-      const pzm=window.__PZUI.computeMoodles(P, S);
-      mEl.innerHTML = pzm.map(function(m){
-        const cls=m.good?'good':(m.sev>=3?'crit':(m.sev===2?'sev2':'sev1'));
-        return '<div class="md on '+cls+'" data-tip="'+m.tip+'">'+m.icon+'</div>';
-      }).join('');
-    } else {
-      mEl.innerHTML = md.map(([l,v,c,crit])=>
-        '<div class="md on '+(crit?'crit':'')+'"><span class="mdl">'+l+'</span>'+
-        '<span class="mdt"><u style="width:'+clamp(v,0,100).toFixed(0)+'%;background:'+c+'"></u></span></div>').join('');
-    }
+    const _mh = window.__PZUI
+      ? window.__PZUI.computeMoodles(P, S).map(function(m){ const cls=m.good?'good':(m.sev>=3?'crit':(m.sev===2?'sev2':'sev1')); return '<div class="md on '+cls+'" data-tip="'+m.tip+'">'+m.icon+'</div>'; }).join('')
+      : md.map(([l,v,c,crit])=>'<div class="md on '+(crit?'crit':'')+'"><span class="mdl">'+l+'</span><span class="mdt"><u style="width:'+clamp(v,0,100).toFixed(0)+'%;background:'+c+'"></u></span></div>').join('');
+    if(_mh!==updateHUD._mHtml){ updateHUD._mHtml=_mh; mEl.innerHTML=_mh; }
   }
   const _pt=document.getElementById('pzTemp'); if(_pt) _pt.textContent=(P.temp!==undefined?P.temp:36.6).toFixed(1)+'°C';
   const _pw=document.getElementById('pzPwr'); if(_pw){ const on=(typeof hasPower==='function')?hasPower():!!S.power; _pw.textContent=on?'⚡电':'✕断电'; _pw.className=on?'':'pwr-off'; }
   const _wt=document.getElementById('pzWat'); if(_wt){ const won=S.waterOn!==false; _wt.textContent=won?'💧水':'✕停水'; _wt.className=won?'':'pwr-off'; }
-  const _px=document.getElementById('pzWx'); if(_px && window.__PZUI){ const rn=(S.wx&&S.wx.rain>0.08); const nt=(h>=19||h<6); _px.innerHTML=rn?window.__PZUI.ICONS.rain:(nt?window.__PZUI.ICONS.moon:window.__PZUI.ICONS.sun); }
+  const _px=document.getElementById('pzWx'); if(_px && window.__PZUI){ const rn=(S.wx&&S.wx.rain>0.08); const nt=(h>=19||h<6); const _wk=rn?'r':(nt?'n':'d'); if(_wk!==updateHUD._wxK){ updateHUD._wxK=_wk; _px.innerHTML=rn?window.__PZUI.ICONS.rain:(nt?window.__PZUI.ICONS.moon:window.__PZUI.ICONS.sun); } }
   const _pm=document.getElementById('partsMini');
   if(_pm && document.getElementById('detail') && document.getElementById('detail').classList.contains('on')){
     _pm.innerHTML=['head','torso','larm','rarm','lleg','rleg'].map(function(pk){
@@ -18752,7 +19248,8 @@ function updateHUD(){
   let near=0;
   for(const z of S.zombies) if(dist(z.x,z.y,P.x,P.y)<520) near++;
   document.getElementById('sn').textContent=near;
-  drawBodyP();
+  const _bsig=[Math.round(P.parts.head||0),Math.round(P.parts.torso||0),Math.round(P.parts.larm||0),Math.round(P.parts.rarm||0),Math.round(P.parts.lleg||0),Math.round(P.parts.rleg||0),P.bleed>0?1:0].join(',');
+  if(_bsig!==updateHUD._bSig){ updateHUD._bSig=_bsig; drawBodyP(); }
   updateWpn();
   updatePrompt();
 }
@@ -19064,12 +19561,12 @@ function renderTitle(){
   if(window.__TITLE_A_V101){
     screenEl.classList.remove('v9-title-on');
     screenEl.classList.add('v101-title-on');
-    screenEl.innerHTML = window.__TITLE_A_V101.renderTitleHTML({ hasSave: hasSave(), verText: 'v10.1 · 极简电影字幕主页版' });
+    screenEl.innerHTML = window.__TITLE_A_V101.renderTitleHTML({ hasSave: hasSave(), verText: 'v10.2 · 流畅帧率优化与拟真音效版' });
     window.__TITLE_A_V101.mountTitleFX(screenEl);
   } else if(window.__V9UI){
     screenEl.classList.remove('v101-title-on');
     screenEl.classList.add('v9-title-on');
-    screenEl.innerHTML = window.__V9UI.renderTitleHTML({ hasSave: hasSave(), verText: 'v10.1 · 极简电影字幕主页版' });
+    screenEl.innerHTML = window.__V9UI.renderTitleHTML({ hasSave: hasSave(), verText: 'v10.2 · 流畅帧率优化与拟真音效版' });
     window.__V9UI.mountTitleFX(screenEl);
   } else {
     screenEl.innerHTML=
@@ -19077,7 +19574,7 @@ function renderTitle(){
         '<div class="tt-bg" style="background-image:url('+(window.__PBR_ASSETS?window.__PBR_ASSETS.titleBg:'')+')"></div>'+
         '<div class="tt-mark"><h1 class="tt-logo">尸城余生</h1></div>'+
         '<nav class="tt-menu"><button data-act="start"><i>01</i>开始游戏</button></nav>'+
-        '<div class="tt-ver">v10.1 · 极简电影字幕主页版</div>'+
+        '<div class="tt-ver">v10.2 · 流畅帧率优化与拟真音效版</div>'+
       '</div>';
   }
   screenEl.classList.add('on');
@@ -20796,7 +21293,7 @@ window.FPCFG=(function(){
     }
     ['high','med','off'].forEach(function(k){
       var b=pn.querySelector('#gfx'+k[0].toUpperCase()+k.slice(1));
-      if(b) b.addEventListener('click',function(){ if(window.__PostFX) window.__PostFX.setQuality(k); _syncGfx(); });
+      if(b) b.addEventListener('click',function(){ if(window.__PostFX) window.__PostFX.setQuality(k); if(window.__PERF_AUDIO_V102 && window.__FP3 && window.__FP3.F) window.__PERF_AUDIO_V102.applyQualityPreset(THREE, window.__FP3.F, k, true); _syncGfx(); });
     });
     _syncGfx();
     sync();
@@ -20899,8 +21396,9 @@ function tone(f1,f2,dur,type,vol,delay){
   o.connect(g); g.connect(AC.destination);
   o.start(t); o.stop(t+dur+.03);
 }
-function noiseBurst(dur,freq,vol,ftype){
-  const t=AC.currentTime;
+function noiseBurst(dur,freq,vol,ftype,delay){
+  if(window.__PERF_AUDIO_V102 && window.__PERF_AUDIO_V102.noiseBurst(AC,dur,freq,vol,ftype,delay)) return;
+  const t=AC.currentTime+(delay||0);
   const s=AC.createBufferSource(); s.buffer=noiseBuf;
   const f=AC.createBiquadFilter(); f.type=ftype||'lowpass'; f.frequency.value=freq||1200;
   const g=AC.createGain();
@@ -20912,6 +21410,7 @@ function noiseBurst(dur,freq,vol,ftype){
 function sfx(type){
   try{
     if(!audioReady()) return;
+    if(window.__PERF_AUDIO_V102 && window.__PERF_AUDIO_V102.playSfx(AC,type,{sneaking:(typeof P!=='undefined'&&!!P.sneaking),sprinting:(typeof P!=='undefined'&&!!P.sprinting)})) return;
     if(type==='swing'){ noiseBurst(.16,900,.09,'bandpass'); }
     else if(type==='hit'){ tone(140,60,.13,'sine',.22); noiseBurst(.09,700,.14); }
     else if(type==='shot'){ noiseBurst(.24,1850,.34,'lowpass'); tone(105,36,.26,'sawtooth',.20); noiseBurst(.52,620,.10,'bandpass'); }
@@ -22507,9 +23006,7 @@ function buildCars3D(X){
   var chromeMat = new THREE.MeshStandardMaterial({color:0xc9ccd0, roughness:0.20, metalness:0.92, envMapIntensity:1.35});
   var interiorMat = new THREE.MeshStandardMaterial({color:0x1d1b18, roughness:0.90, metalness:0.04});
   var taxiSignMat = new THREE.MeshStandardMaterial({color:0xf2ead0, emissive:0x42381c, roughness:0.32, metalness:0.08});
-  var clearGlassMat = THREE.MeshPhysicalMaterial
-    ? new THREE.MeshPhysicalMaterial({color:0x1c2933, roughness:0.06, metalness:0.12, reflectivity:0.95, transparent:true, opacity:0.44, depthWrite:false, side:THREE.DoubleSide, envMapIntensity:1.55})
-    : new THREE.MeshLambertMaterial({color:0x22303a, transparent:true, opacity:0.46, depthWrite:false, side:THREE.DoubleSide});
+  var clearGlassMat = new THREE.MeshStandardMaterial({color:0x1c2933, roughness:0.08, metalness:0.14, transparent:true, opacity:0.44, depthWrite:false, side:THREE.DoubleSide, envMapIntensity:1.35});
   var burntGlassMat = new THREE.MeshStandardMaterial({color:0x191614, roughness:0.95, metalness:0.05, side:THREE.DoubleSide});
 
   function makeCarMesh(k, i){
@@ -22537,9 +23034,7 @@ function buildCars3D(X){
       grpB.add(bodyGrpB);
       var paintMatB = burnt
         ? new THREE.MeshStandardMaterial({color:C, roughness:0.95, metalness:0.12})
-        : (THREE.MeshPhysicalMaterial
-            ? new THREE.MeshPhysicalMaterial({color:C, metalness:0.26, roughness:0.44, clearcoat:0.52, clearcoatRoughness:0.28, envMapIntensity:0.92})
-            : new THREE.MeshPhongMaterial({color:C, specular:0x2e2c28, shininess:18}));
+        : new THREE.MeshStandardMaterial({color:C, metalness:0.30, roughness:0.36, envMapIntensity:1.05});
       var matTable = {
         paint: paintMatB,
         trim: burnt ? paintMatB : trimMat,
@@ -22707,9 +23202,7 @@ function buildCars3D(X){
       bg.translate(0,0,-depth/2);
       var paintMat = burnt
         ? new THREE.MeshStandardMaterial({color:C, roughness:0.95, metalness:0.12})
-        : (THREE.MeshPhysicalMaterial
-            ? new THREE.MeshPhysicalMaterial({color:C, metalness:0.32, roughness:0.34, clearcoat:0.78, clearcoatRoughness:0.20, envMapIntensity:1.25})
-            : new THREE.MeshPhongMaterial({color:C, specular:0x2e2c28, shininess:16}));
+        : new THREE.MeshStandardMaterial({color:C, metalness:0.32, roughness:0.34, envMapIntensity:1.10});
       carBodyMesh=new THREE.Mesh(bg, paintMat);
     }catch(e){ window.__CARERR=''+e; }
 
@@ -24146,10 +24639,12 @@ function buildCars3D(X){
         if(o===F.sky || o===F.sunDisc || o===F.farBlocks || o===F.grassMesh) return;
         var m=o.material;
         if(m && m.transparent){ o.castShadow=false; o.receiveShadow=false; return; }
-        o.castShadow = (o.geometry.type!=='PlaneGeometry');
+        var noSh = (o.userData && o.userData.noShadow) || (F.decoG && o.parent===F.decoG) || (F.wiresG && o.parent===F.wiresG);
+        o.castShadow = !noSh && (o.geometry.type!=='PlaneGeometry');
         o.receiveShadow = true;
         if(o.castShadow) nc++; if(o.receiveShadow) nr++;
       });
+      if(F.rn && F.rn.shadowMap) F.rn.shadowMap.needsUpdate = true;
       window.__SHADOW={en:!!(F.rn&&F.rn.shadowMap&&F.rn.shadowMap.enabled), sun:!!(F.sun&&F.sun.castShadow), cast:nc, recv:nr};
     }catch(e){ window.__SHADOW={err:''+(e&&e.message||e)}; }
     F.built = true;
@@ -24159,10 +24654,10 @@ function buildCars3D(X){
   function init(W,H){
     try{
       var c=document.getElementById('cv3d')||document.createElement('canvas'); c.id='cv3d';
-      var rn=new THREE.WebGLRenderer({canvas:c, antialias:true, alpha:false, preserveDrawingBuffer:true, powerPreference:'high-performance'});
-      rn.setPixelRatio(Math.min(2, window.devicePixelRatio||1));
+      var rn=new THREE.WebGLRenderer({canvas:c, antialias:true, alpha:false, preserveDrawingBuffer:false, powerPreference:'high-performance'});
+      rn.setPixelRatio(Math.min(1.25, window.devicePixelRatio||1));
       rn.setSize(W, H, false);
-      try{ rn.shadowMap.enabled = true; rn.shadowMap.type = THREE.PCFSoftShadowMap; }catch(e){}
+      try{ rn.shadowMap.enabled = true; rn.shadowMap.type = THREE.PCFShadowMap; rn.shadowMap.autoUpdate = false; rn.shadowMap.needsUpdate = true; }catch(e){}
       rn.setClearColor(0x9aa39a, 1);
       try{ rn.toneMapping = THREE.ACESFilmicToneMapping; rn.toneMappingExposure = 1.06; }catch(e){}
       var sc=new THREE.Scene();
@@ -24173,7 +24668,7 @@ function buildCars3D(X){
       F.sun  = new THREE.DirectionalLight(0xfff0d2, 1.05); F.sun.position.set(14, 22, 10); sc.add(F.sun);
       try{
         F.sun.castShadow = true;
-        var smSize = (Math.min(window.innerWidth,window.innerHeight)<600) ? 1024 : 2048;
+        var smSize = (Math.min(window.innerWidth,window.innerHeight)<600) ? 512 : 1024;
         F.sun.shadow.mapSize.width = smSize; F.sun.shadow.mapSize.height = smSize;
         var scm = F.sun.shadow.camera;
         scm.left = -18; scm.right = 18; scm.top = 18; scm.bottom = -18;
@@ -24184,9 +24679,10 @@ function buildCars3D(X){
         F.sun.target = F.sunT; F.sunT.position.set(MAP_W/2, 0, MAP_H/2);
       }catch(e){}
       F.amb  = new THREE.AmbientLight(0x8a94a6, 0.30); sc.add(F.amb);
-      F.fill = new THREE.DirectionalLight(0xa9c4dd, 0.52); F.fill.position.set(-16, 12, -18); sc.add(F.fill);
-      F.spot = new THREE.SpotLight(0xffe2b0, 0, 24, 0.52, 0.55, 1.05); sc.add(F.spot);
+      F.fill = null;
+      F.spot = new THREE.SpotLight(0xffe2b0, 0, 24, 0.52, 0.55, 1.05); sc.add(F.spot); sc.add(F.spot.target);
       F.flashNear = new THREE.PointLight(0xffe4ba, 0, 6, 2); sc.add(F.flashNear);
+      if(window.__PERF_AUDIO_V102) window.__PERF_AUDIO_V102.applyQualityPreset(THREE, F, window.__PostFX ? window.__PostFX.getQuality() : 'med', false);
 
       /* 地面 */
       var plane=new THREE.PlaneGeometry(MAP_W, MAP_H);
@@ -24259,13 +24755,10 @@ function buildCars3D(X){
   /* DRIVE3D_V1：3D 驾驶车同步 + 第三人称追尾弹簧臂镜头 + 前照灯/尾灯/警灯 */
   function _ensureDriveLights(){
     if(F.carSpotL) return;
-    F.carSpotL=new THREE.SpotLight(0xfff1d0, 0, 34, 0.58, 0.52, 1.1);
-    F.carSpotR=new THREE.SpotLight(0xfff1d0, 0, 34, 0.58, 0.52, 1.1);
-    F.carHeadGlow=new THREE.PointLight(0xffe6b8, 0, 10, 1.8);
-    F.carSirenLight=new THREE.PointLight(0x2e6cff, 0, 16, 1.7);
-    F.sc.add(F.carSpotL); F.sc.add(F.carSpotL.target);
-    F.sc.add(F.carSpotR); F.sc.add(F.carSpotR.target);
-    F.sc.add(F.carHeadGlow); F.sc.add(F.carSirenLight);
+    F.carSpotL=F.spot;
+    F.carSpotR=F.spot;
+    F.carHeadGlow=F.flashNear;
+    F.carSirenLight=F.flashNear;
   }
   function attachDriveCar(i, d){
     if(!F.sc) return;
@@ -24339,13 +24832,12 @@ function buildCars3D(X){
         var hx=Math.cos(ang), hz=Math.sin(ang), rx=-hz, rz=hx;
         var fx=d.x*MV + hx*(ud.headX||2.1), fz=d.y*MV + hz*(ud.headX||2.1), fy=ud.headY||0.75;
         var hzOff=ud.headZ||0.66;
-        F.carSpotL.position.set(fx+rx*hzOff, fy, fz+rz*hzOff);
-        F.carSpotL.target.position.set(fx+rx*(hzOff*0.5)+hx*14, 0.1, fz+rz*(hzOff*0.5)+hz*14);
-        F.carSpotR.position.set(fx-rx*hzOff, fy, fz-rz*hzOff);
-        F.carSpotR.target.position.set(fx-rx*(hzOff*0.5)+hx*14, 0.1, fz-rz*(hzOff*0.5)+hz*14);
-        F.carSpotL.intensity=4.8; F.carSpotR.intensity=4.8;
+        F.carSpotL.angle=0.72;
+        F.carSpotL.position.set(fx, fy+0.12, fz);
+        F.carSpotL.target.position.set(fx+hx*14, 0.1, fz+hz*14);
+        F.carSpotL.intensity=5.8;
         F.carHeadGlow.position.set(fx+hx*0.8, fy+0.25, fz+hz*0.8);
-        F.carHeadGlow.intensity=0.9;
+        F.carHeadGlow.intensity=0.95;
       } else {
         F.carSpotL.intensity=0; F.carSpotR.intensity=0; F.carHeadGlow.intensity=0;
       }
@@ -24425,13 +24917,18 @@ function buildCars3D(X){
     var _sDirZ = Math.sin(_sunAz)*Math.cos(_sunElev*1.15);
     if(F.sun && F.sun.castShadow){
       var sx0=F.cam.position.x, sz0=F.cam.position.z;
-      var QS=0.125;
+      var QS=1.5;
       var qx=Math.round(sx0/QS)*QS, qz=Math.round(sz0/QS)*QS;
-      F.sun.position.set(qx+_sDirX*34, _sDirY*34, qz+_sDirZ*34);
-      if(F.sunT){
-        F.sunT.position.set(qx, 0, qz);
-        F.sunT.updateMatrixWorld();
-        if(F.sun.shadow && F.sun.shadow.camera) F.sun.shadow.camera.updateProjectionMatrix();
+      F._shTick=(F._shTick||0)+1;
+      var shEvery=(F._perfPreset&&F._perfPreset.shadowEvery)||4;
+      if(qx!==F._shQx || qz!==F._shQz || F._shTick>=shEvery){
+        F._shQx=qx; F._shQz=qz; F._shTick=0;
+        F.sun.position.set(qx+_sDirX*34, _sDirY*34, qz+_sDirZ*34);
+        if(F.sunT){
+          F.sunT.position.set(qx, 0, qz);
+          F.sunT.updateMatrixWorld();
+        }
+        if(F.rn && F.rn.shadowMap) F.rn.shadowMap.needsUpdate=true;
       }
     }
 
@@ -24446,9 +24943,9 @@ function buildCars3D(X){
     /* 电影级光影反差：强斜阳 + 低冷底光 */
     var hv=((S.mins||0)/60)%24;
     var warm=Math.max(0, 1-Math.min(Math.abs(hv-6.4), Math.abs(hv-17.2))/2.8);
-    F.hemi.intensity = 0.08 + 0.36*day;
+    F.hemi.intensity = 0.14 + 0.42*day;
     F.sun.intensity  = 0.02 + 2.55*day;
-    F.amb.intensity  = 0.04 + 0.05*(1-day);
+    F.amb.intensity  = 0.08 + 0.06*(1-day);
     if(F.fill) F.fill.intensity = 0.05 + 0.12*day + 0.11*(1-day);
     try{
       if(!F._cSunD){ F._cSunD=new THREE.Color(0xfff1d6); F._cSunW=new THREE.Color(0xff9b4e);
@@ -24497,6 +24994,7 @@ function buildCars3D(X){
     try{ updateLamps(day); }catch(e){}
 
     if(!isDrv && P.flash && dk>0.05){
+      F.spot.angle = 0.52;
       F.spot.intensity = 11.0;
       if(S.tp3d) F.spot.position.set(P.x*MV, 1.32, P.y*MV);
       else F.spot.position.copy(F.cam.position);
@@ -24506,7 +25004,6 @@ function buildCars3D(X){
         F.spot.position.z+Math.sin(P.ang)*8
       );
       if(F.flashNear){ F.flashNear.intensity = 1.8; F.flashNear.position.copy(F.cam.position); }
-      F.sc.add(F.spot.target);
     } else {
       F.spot.intensity = 0;
       if(F.flashNear){
@@ -24525,7 +25022,9 @@ function buildCars3D(X){
     if(F.rigs[i]) return F.rigs[i];
     var rig = makeCharRig(THREE, {kind:'z', variant:i%3, seed:i});
     rig.root.visible=false;
-    try{ rig.root.traverse(function(o){ if(o.isMesh){ o.castShadow=true; o.receiveShadow=true; } }); }catch(e){}
+    rig._castSh=false;
+    rig._setCastShadow=function(on){ if(rig._castSh===on) return; rig._castSh=on; try{ rig.root.traverse(function(o){ if(o.isMesh) o.castShadow=on; }); }catch(e){} };
+    try{ rig.root.traverse(function(o){ if(o.isMesh){ o.castShadow=false; o.receiveShadow=true; } }); }catch(e){}
 
     var limbs=[];
     try{ ['armL','armR','legL','legR'].forEach(function(k){
@@ -24545,28 +25044,35 @@ function buildCars3D(X){
   }
   function updateZombies(){
     var list=[], t=performance.now()/1000;
+    F._zFrame=(F._zFrame||0)+1;
+    var _pp=F._perfPreset;
+    var _zMaxD=((_pp&&_pp.zombieDist)||22)*TILE;
+    var _zMaxN=(_pp&&_pp.maxZombies)||20;
+    var _zMaxSh=(_pp&&_pp.zombieShadows!==undefined)?_pp.zombieShadows:6;
+    var _behindD=(S.tp3d?6.5:4.5)*TILE;
     var zdbg = location.search.indexOf('zdbg')>=0;
     for(var i=0;i<S.zombies.length;i++){
       var z=S.zombies[i];
       var d=Math.hypot(z.x-P.x, z.y-P.y);
-      if(d>32*TILE) continue;
+      if(d>_zMaxD) continue;
       var rel=Math.atan2(z.y-P.y, z.x-P.x)-P.ang;
       while(rel>Math.PI) rel-=6.283185307;
       while(rel<-Math.PI) rel+=6.283185307;
-      /* 不再按朝向裁剪，交给相机视锥 */
+      if(d>_behindD && Math.abs(rel)>1.38) continue;
       list.push({z:z, d:d});
     }
     list.sort(function(a,b){ return a.d-b.d; });
     if(zdbg) window.__ZDBG={raw:S.zombies.length, cone:list.length,
       cam:[Math.round(F.cam.position.x*36),Math.round(F.cam.position.z*36)],
       rigvis:F.rigs.filter(function(r){return r&&r.root.visible;}).length};
-    var max=Math.min(list.length, 48);
+    var max=Math.min(list.length, _zMaxN);
     var poolN=Math.max(max, F.rigs.length);
     for(var k=0;k<poolN;k++){
       var rig=F.rigs[k];
       if(k>=max){ if(rig) rig.root.visible=false; continue; }
       rig = rigFor(k);
       if(rig._setLOD) rig._setLOD(list[k].d < 7*TILE);
+      if(rig._setCastShadow) rig._setCastShadow(k < _zMaxSh);
       if(rig._limbReset) rig._limbReset();
       var z=list[k].z;
       if(rig.setZombieKind) rig.setZombieKind(z.kind);
@@ -24607,8 +25113,10 @@ function buildCars3D(X){
           }
         }catch(e){}
       }
-      rig.pose({spd:z.dead?0:1.0, t:t, phase:(z.walk||0)*0.5,
-                  yaw:Math.PI/2-face, hurt:z.hurt||0, deadK:dkDead});
+      if(z.dead || list[k].d <= 14*TILE || !((F._zFrame+k)&1)){
+        rig.pose({spd:z.dead?0:1.0, t:t, phase:(z.walk||0)*0.5,
+                    yaw:Math.PI/2-face, hurt:z.hurt||0, deadK:dkDead});
+      }
       }catch(e){}
     }
   }
@@ -24634,13 +25142,18 @@ function buildCars3D(X){
 
   /* ---------------- 准星悬停高亮 ---------------- */
   function updateHover(){
-    if(!F.ray) return;
-    F.ray.setFromCamera({x:0,y:0}, F.cam);
-    var best=null, bd=2.9;
-    F.furn.forEach(function(mesh, type){
-      var hits=F.ray.intersectObject(mesh, false);
-      if(hits.length && hits[0].distance<bd){ bd=hits[0].distance; best={type:type, hit:hits[0]}; }
-    });
+    var best=null;
+    if(window.__PERF_AUDIO_V102){
+      var _ht=window.__PERF_AUDIO_V102.fastHoverTile(F,P,S,{grid:grid,T:T,MAP_W:MAP_W,MAP_H:MAP_H,conts:conts,beds:beds,stoves:stoves});
+      if(_ht) best={type:_ht.type, hit:{point:{x:_ht.tx+0.5,z:_ht.ty+0.5}}};
+    } else if(F.ray){
+      F.ray.setFromCamera({x:0,y:0}, F.cam);
+      var bd=2.9;
+      F.furn.forEach(function(mesh, type){
+        var hits=F.ray.intersectObject(mesh, false);
+        if(hits.length && hits[0].distance<bd){ bd=hits[0].distance; best={type:type, hit:hits[0]}; }
+      });
+    }
     F.hover = best;
     if(!F.hl){
       var g=new THREE.BoxGeometry(1.06,1.9,1.06);
@@ -24677,14 +25190,19 @@ function buildCars3D(X){
     }catch(e){}
   }
   /* ---------------- 封窗木板（__STAGE0_5_6） ---------------- */
-  var _boardCache = {};
+  var _boardCache = {}, _winDoorIdx = null, _boardChkT = 0;
   var BOARD_WIN_Y  = [[], [1.32], [1.12,1.66], [1.04,1.42,1.80], [0.98,1.26,1.56,1.86]];
   var BOARD_DOOR_Y = [[], [1.05], [0.82,1.50], [0.72,1.24,1.78], [0.66,1.06,1.46,1.86]];
   var BOARD_COL = [0x9c7c4e, 0x8a6b41, 0xa8895a, 0x7d6038];
   function updateBoards(){
     if(!F.sc) return;
+    var _btNow = performance.now();
+    if(_winDoorIdx && _btNow - _boardChkT < 200) return;
+    _boardChkT = _btNow;
     if(!F.boardG){ F.boardG = new THREE.Group(); F.sc.add(F.boardG); }
-    for(var i=0;i<MAP_W*MAP_H;i++){
+    if(!_winDoorIdx){ _winDoorIdx=[]; for(var _wi=0;_wi<MAP_W*MAP_H;_wi++){ var _wc=grid[_wi]; if(_wc===T.WIN||_wc===T.DOOR) _winDoorIdx.push(_wi); } }
+    for(var _bk=0;_bk<_winDoorIdx.length;_bk++){
+      var i = _winDoorIdx[_bk];
       var c = grid[i];
       var n = (barHP[i] > 0 && (c===T.WIN || c===T.DOOR)) ? (barG[i] || 0) : 0;
       var old = _boardCache[i];
@@ -24796,6 +25314,7 @@ function buildCars3D(X){
         try{ if(window.__RaccoonCity3D) window.__RaccoonCity3D.update(S.dt||1/60, F); }catch(e){ window.__RC3DERR=''+(e&&e.message||e); }
         if(window.__SurvivalPlus) window.__SurvivalPlus.world(F);
         try{ if(window.__Foliage3D) window.__Foliage3D.updateFoliage(S.dt||1/60, S); }catch(e){ window.__FOLERR=''+(e&&e.message||e); }
+        if(window.__PERF_AUDIO_V102){ var _pnow=performance.now(); window.__PERF_AUDIO_V102.cullParkedCars(F, P, (F._perfPreset&&F._perfPreset.carCullDist)||36, _pnow); window.__PERF_AUDIO_V102.tickAutoPerf(THREE, F, S, _pnow); }
         try{ if(window.__CarVFX) window.__CarVFX.updateCarVFX(THREE, F, S, S.dt||1/60); }catch(e){ window.__VFXERR=''+(e&&e.message||e); }
         try{ if(window.__WorldVFX) window.__WorldVFX.update(THREE, F, S, P, S.dt||1/60); }catch(e){ window.__WVFXERR=''+(e&&e.message||e); }
         var _renderVM = function(){ try{ if(window.__FPViewModel && F.vmReady) window.__FPViewModel.renderViewmodel(THREE, F, P, S, S.dt||1/60); }catch(e){ window.__VMERR=''+(e&&e.message||e); } };
@@ -25298,7 +25817,7 @@ function buildCars3D(X){
     try{
       if(!audioReady() || sound) return;
       const src=AC.createBufferSource(),filter=AC.createBiquadFilter(),gain=AC.createGain();
-      src.buffer=noiseBuf;src.loop=true;filter.type='lowpass';filter.frequency.value=180;gain.gain.value=0;
+      src.buffer=(window.__PERF_AUDIO_V102&&window.__PERF_AUDIO_V102.getWindBuffer(AC))||noiseBuf;src.loop=true;filter.type='lowpass';filter.frequency.value=180;gain.gain.value=0;
       src.connect(filter);filter.connect(gain);gain.connect(AC.destination);src.start();
       sound={src,filter,gain};
     }catch(e){}
@@ -25323,6 +25842,7 @@ function buildCars3D(X){
         sound.gain.gain.setTargetAtTime(active?(indoor?.005:.012+rain*.008):0,t,.5);
       }catch(e){}
     }
+    if(window.__PERF_AUDIO_V102) return;
     const f=window.__FP3 && window.__FP3.F;
     if(!S.running || !S.fp || !f || !f.rn || now-lastQuality<12000) return;
     lastQuality=now;
@@ -25342,8 +25862,6 @@ function buildCars3D(X){
       }
       const dusk=Math.max(0,1-Math.abs(hour-18)/2), warm=Math.max(dawn,dusk);
       f.sun.color.copy(sunBase).lerp(sunWarm,warm*.8);
-      const arc=Math.max(0,Math.min(1,(hour-6)/12)), a=arc*Math.PI;
-      f.sun.position.set(f.cam.position.x+18*Math.cos(a),8+18*Math.sin(a),f.cam.position.z+10);
     }
     if(f.hemi) f.hemi.intensity*=1-rain*.08;
     const tier=S.day>=7?2:S.day>=3?1:0;
@@ -25996,6 +26514,10 @@ function buildCars3D(X){
     var ml=P.meleeSlot, gl=P.gunSlot;
     var qm=UI.findQuickMed(P.inv), qs=UI.findQuickSupply(P.inv, P);
     var mDur=(ml && ITEMS[ml.id] && ITEMS[ml.id].weapon)? clamp(ml.dur/ITEMS[ml.id].weapon.dur*100,0,100) : 0;
+    var _qmc=qm?invCount(qm.id):0, _qsc=qs?invCount(qs.id):0, _fb=Math.round(P.flashBat===undefined?100:P.flashBat);
+    var _beltSig=[P.cur,ml?ml.id:'',mDur.toFixed(0),gl?gl.id:'',gl?(gl.ammo||0):0,qm?qm.id:'',_qmc,qs?qs.id:'',_qsc,P.flash?1:0,_fb].join('|');
+    if(_beltSig===belt._sig) return;
+    belt._sig=_beltSig;
     belt.innerHTML=
       '<div class="belt-slot'+(P.cur==='melee'?' sel':'')+(ml?'':' empty')+'" data-bs="1" title="主近战">'+
         '<span class="bk">1</span>'+(window.__V9UI?window.__V9UI.renderBeltSlotIcon(ml?ml.id:'pipe',ml&&ITEMS[ml.id],ml?UI.itemIcon(ml.id,ITEMS[ml.id]):IC.i_pipe):(ml?UI.itemIcon(ml.id,ITEMS[ml.id]):IC.i_pipe))+
